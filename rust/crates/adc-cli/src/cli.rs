@@ -1,18 +1,23 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "adc",
     version,
+    disable_version_flag = true,
     about = "Sync declarative configuration to Apache APISIX / API7 Enterprise"
 )]
 pub struct Cli {
     /// set the verbosity level for logs (0: no logs, 1: basic logs, 2: debug logs)
     #[arg(long, global = true, default_value_t = 1, value_parser = clap::value_parser!(u8).range(0..=2))]
     pub verbose: u8,
+
+    /// display ADC version
+    #[arg(short = 'v', long = "version", action = ArgAction::Version)]
+    version: (),
 
     #[command(subcommand)]
     pub command: Command,
@@ -297,6 +302,8 @@ fn read_file_bytes(raw: &str) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    use clap::error::ErrorKind;
+
     use super::*;
 
     // Older deployment manifests (e.g. apisix-ingress-controller's) invoke
@@ -312,5 +319,14 @@ mod tests {
     fn ingress_server_still_works_under_its_own_name() {
         let cli = Cli::try_parse_from(["adc", "ingress-server"]).unwrap();
         assert!(matches!(cli.command, Command::IngressServer(_)));
+    }
+
+    #[test]
+    fn version_flag_is_lowercase_v() {
+        for flag in ["-v", "--version"] {
+            let err = Cli::try_parse_from(["adc", flag]).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::DisplayVersion);
+        }
+        assert!(Cli::try_parse_from(["adc", "-V"]).is_err());
     }
 }
