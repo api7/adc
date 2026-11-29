@@ -1,12 +1,11 @@
 //! Real end-to-end tests against a live API7 Enterprise dashboard, not a
-//! mock. Requires `docker compose up -d` in `libs/backend-api7/e2e/assets`
-//! (the same stack the TS `backend-api7` e2e suite uses) — dashboard at
+//! mock. Requires `docker compose up -d` in `e2e/api7`.
+//! The dashboard is at
 //! `https://localhost:7443` (self-signed cert). `common::client()`/
 //! `common::token()` handle the login/password-rotation/license-activation
 //! /token-minting dance a fresh dashboard needs themselves (see
 //! `common`'s module doc), so nothing beyond the running dashboard is
-//! required beyond the dashboard and bootstrap configuration documented
-//! in `libs/backend-api7/README.md`. Set `SERVER`, `GATEWAY_GROUP`, `TOKEN`,
+//! required. Set `SERVER`, `GATEWAY_GROUP`, `TOKEN`,
 //! `BACKEND_API7_LICENSE` or `BACKEND_API7_VERSION` to override the defaults.
 //!
 //! Ignored by default (`cargo test` never touches the network); run with

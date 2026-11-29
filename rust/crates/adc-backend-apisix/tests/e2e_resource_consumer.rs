@@ -1,7 +1,6 @@
-//! Ported from `libs/backend-apisix/e2e/resources/consumer.e2e-spec.ts`.
-//! Real network calls against a live APISIX (>= 3.11.0, same as the TS
-//! suite's own version gate) — see `e2e_apisix.rs`'s module doc for how to
-//! bring one up and run this file.
+//! Consumer resource tests. Real network calls against a live APISIX
+//! (>= 3.11.0). See `e2e_apisix.rs`'s module doc for how to bring one up
+//! and run this file.
 
 use adc_backend_apisix::tests::Fetcher;
 use adc_sdk::Backend as _;

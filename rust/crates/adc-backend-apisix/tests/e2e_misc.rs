@@ -1,6 +1,5 @@
-//! Ported from `libs/backend-apisix/e2e/misc.e2e-spec.ts`. Real network
-//! calls against a live APISIX — see `e2e_apisix.rs`'s module doc for how
-//! to bring one up and run this file. Exercises `Backend::dump`'s
+//! Real network calls against a live APISIX. See `e2e_apisix.rs`'s module
+//! doc for how to bring one up and run this file. Exercises `Backend::dump`'s
 //! assembly/nesting logic specifically (a route ending up nested under its
 //! service in the dumped `Configuration`), which none of the other e2e
 //! files cover — everything else so far only checks the flat, unassembled

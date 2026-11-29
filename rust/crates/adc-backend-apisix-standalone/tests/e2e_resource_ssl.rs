@@ -1,5 +1,4 @@
-//! Covers SSL the same way the ported suites cover every other resource
-//! type: basic correctness (create/dump round-trips), extension correctness
+//! Covers SSL the same way the other resource tests do: basic correctness (create/dump round-trips), extension correctness
 //! (modifiedIndex/conf_version bump on a real change), and that a create
 //! then an update each produce exactly one event through the real differ.
 //! Real network calls against a live 3-instance standalone APISIX cluster —
@@ -13,8 +12,8 @@ use adc_sdk::BackendSyncOptions;
 mod common;
 use common::{backend, diff, empty_configuration};
 
-const TEST_CERT: &str = include_str!("../../../../libs/backend-apisix-standalone/e2e/assets/test-ssl.cer");
-const TEST_KEY: &str = include_str!("../../../../libs/backend-apisix-standalone/e2e/assets/test-ssl.key");
+const TEST_CERT: &str = include_str!("../../../../e2e/apisix-standalone/test-ssl.cer");
+const TEST_KEY: &str = include_str!("../../../../e2e/apisix-standalone/test-ssl.key");
 
 async fn dump(backend: &Backend) -> Configuration {
     backend.dump().await.unwrap()

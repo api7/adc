@@ -1,15 +1,10 @@
-//! Ported from `libs/backend-apisix-standalone/e2e/cache.e2e-spec.ts`. Real
-//! network calls against a live 3-instance standalone APISIX cluster — see
-//! `common`'s module doc for how to bring one up and run this file.
+//! Real network calls against a live 3-instance standalone APISIX cluster.
+//! See `common`'s module doc for how to bring one up and run this file.
 //!
-//! The TS suite pins `stableTimestamp()` to exact values via `vi.mock` for
-//! several assertions; this port has no clock-injection seam (see
-//! `e2e_resource_service_inline_upstream.rs`'s module doc for why) and
-//! checks the same properties via self-consistency and real wall-clock
-//! ordering instead. Not ported: the TS suite's final `axios.get(...)`
-//! check per `describe` block that port 9080 (the data plane, not the
-//! admin API) also 401s without a key — that exercises APISIX's own HTTP
-//! server, not anything in this crate.
+//! This crate has no clock-injection seam (see
+//! `e2e_resource_service_inline_upstream.rs`'s module doc for why), so
+//! timestamps are checked via self-consistency and real wall-clock ordering
+//! instead of exact values.
 
 use std::time::Duration;
 
@@ -39,8 +34,7 @@ fn node(host: &str, port: u16) -> adc::UpstreamNode {
 
 /// A `service1` (with an inline upstream on `upstream_port`, and a route
 /// bound to `/apisix/admin/configs`) plus two empty-plugin consumers,
-/// `jack`/`jane` — mirrors the fixture shared by `cache.e2e-spec.ts`'s
-/// first three `describe` blocks.
+/// `jack`/`jane` — the fixture shared by the first three scenarios.
 fn fixture_config(upstream_port: u16) -> Configuration {
     let service = adc::Service {
         name: "service1".to_string(),
@@ -75,10 +69,9 @@ fn fixture_config(upstream_port: u16) -> Configuration {
     }
 }
 
-/// `fixture_config`'s service+route, without the two consumers — matches
-/// the smaller `config` object the TS suite's own "Partial new instances"
-/// scenario uses (unlike its other scenarios, that one never syncs any
-/// consumers at all).
+/// `fixture_config`'s service+route, without the two consumers — used
+/// by the "Partial new instances" scenario, which never syncs any
+/// consumers.
 fn service_with_route_config(upstream_port: u16) -> Configuration {
     let mut config = fixture_config(upstream_port);
     config.consumers = None;
@@ -201,8 +194,7 @@ async fn a_multi_server_dump_picks_up_whichever_server_was_updated_most_recently
     // later wall-clock timestamp than server1's for the freshness probe to be
     // able to tell them apart by `X-Last-Modified` — which is APISIX's own
     // second-granularity header, not our millisecond `stable_timestamp`, so
-    // the gap has to clear a full second (matches the TS reference's own
-    // `wait(1000)` in this same scenario) or the two can tie and
+    // the gap has to clear a full second or the two can tie and
     // the tie-break (whichever probe's response completes
     // last, not whichever was actually written last) picks arbitrarily.
     tokio::time::sleep(Duration::from_millis(1100)).await;

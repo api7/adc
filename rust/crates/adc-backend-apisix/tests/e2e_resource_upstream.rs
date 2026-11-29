@@ -1,6 +1,5 @@
-//! Ported from `libs/backend-apisix/e2e/resources/upstream.e2e-spec.ts`.
-//! Real network calls against a live APISIX — see `e2e_apisix.rs`'s module
-//! doc for how to bring one up and run this file.
+//! Upstream resource tests. Real network calls against a live APISIX. See
+//! `e2e_apisix.rs`'s module doc for how to bring one up and run this file.
 
 use adc_sdk::Backend as _;
 use adc_sdk::utils::generate_id;

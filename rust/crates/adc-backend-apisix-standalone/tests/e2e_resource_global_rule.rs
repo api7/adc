@@ -1,6 +1,6 @@
-//! Ported from `libs/backend-apisix-standalone/e2e/resources/global-rule.e2e-spec.ts`.
-//! Real network calls against a live 3-instance standalone APISIX cluster —
-//! see `common`'s module doc for how to bring one up and run this file.
+//! Global rule resource tests. Real network calls against a live 3-instance
+//! standalone APISIX cluster. See `common`'s module doc for how to bring one
+//! up and run this file.
 
 use adc_backend_apisix_standalone::Backend;
 use adc_sdk::resources::Configuration;

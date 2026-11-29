@@ -236,22 +236,14 @@ impl TryFrom<typing::Service> for adc::Service {
 
 impl From<typing::Ssl> for adc::SSL {
     fn from(ssl: typing::Ssl) -> Self {
-        // `origin/main:libs/backend-api7/src/transformer.ts`'s
-        // `ToADC.transformSSL` only ever reads `cert`, dropping `certs`
-        // entirely — but a real API7 admin API response (confirmed against
-        // a live instance, not just this fixture) does return `certs` for
-        // an SSL with more than one certificate, e.g.:
-        // `{"cert": "$env://gc", "certs": ["$env://gc2"], ...}`. That's a
-        // real gap in the TS reference itself, not something to port
-        // faithfully — losing every certificate past the first on every
-        // dump is real data loss. Mirrors this crate's own write path
-        // (`TryFrom<adc::SSL> for typing::Ssl` below): `cert`/`certs` pair
-        // up with `key`/`keys` positionally. The key is never actually
-        // populated in practice (API7 doesn't echo it back on read), but
-        // this reads whatever `ssl.key`/`ssl.keys` hold rather than
-        // hardcoding empty. A missing certificate isn't an error — it just
-        // means no certificate to report, so `certificates` comes back
-        // empty instead.
+        // A real API7 admin API response returns `certs` for an SSL with more
+        // than one certificate, e.g. `{"cert": "$env://gc", "certs": ["$env://gc2"]}`.
+        // Reading only `cert` would drop every certificate past the first on
+        // dump. This mirrors the write path (`TryFrom<adc::SSL> for typing::Ssl`
+        // below): `cert`/`certs` pair up with `key`/`keys` positionally. API7
+        // does not echo the key back on read, so this reads whatever
+        // `ssl.key`/`ssl.keys` hold rather than hardcoding empty. A missing
+        // certificate is not an error, `certificates` just comes back empty.
         let mut certificates = Vec::new();
         if let Some(cert) = ssl.cert {
             let mut keys = ssl.keys.unwrap_or_default().into_iter();

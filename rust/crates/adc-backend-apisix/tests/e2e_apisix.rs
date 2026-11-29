@@ -1,6 +1,6 @@
 //! Real end-to-end tests against a live APISIX instance, not a mock.
-//! Requires `docker compose up -d` in `libs/backend-apisix/e2e/assets`
-//! (the same stack the TS `backend-apisix` e2e suite uses) — admin API at
+//! Requires `docker compose up -d` in `e2e/apisix`.
+//! Admin API at
 //! `http://localhost:19180`, admin key `edd1c9f034335f136f87ad84b625c8f1`.
 //!
 //! Ignored by default (`cargo test` never touches the network); run with
@@ -18,7 +18,7 @@ use common::{apisix_version, client};
 
 fn read_asset(name: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../libs/backend-apisix/e2e/assets")
+        .join("../../../e2e/apisix")
         .join(name);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
@@ -339,11 +339,10 @@ async fn syncs_a_stream_route_then_reads_it_back() {
         // `name` field below 3.13.0, and that label is only written from
         // 3.8.0 on) — proves the read/write round trip for that trick
         // actually works against a real server, not just our own mock.
-        // Matches the TS suite's own `Dump (>=3.8.0)` case.
         assert_eq!(adc_route.name, "e2e-stream-route");
     } else {
         // Below 3.8.0 no label is ever written, so recovery falls back to
-        // the route's own id — matches the TS suite's `Dump (<3.8.0)` case.
+        // the route's own id.
         assert_eq!(adc_route.name, stream_route_id);
     }
 

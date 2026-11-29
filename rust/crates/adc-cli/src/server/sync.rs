@@ -124,10 +124,8 @@ fn status_of(total: usize, successes: usize, failures: usize) -> SyncStatus {
 /// `server` is only ever `Some` for the per-server backends (apisix-
 /// standalone) — apisix/api7ee never set it (they have exactly one
 /// target, not a cluster to distinguish between), and skip it entirely
-/// rather than serializing an always-`null` field: matches the TS
-/// implementation, where the equivalent property is simply never assigned
-/// (`server?: string`) and so never appears in the JSON either — an
-/// absent key there, not a `null` one.
+/// rather than serializing an always-`null` field, so consumers see an
+/// absent key instead of a `null` one.
 #[derive(Serialize)]
 struct SuccessEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -390,9 +388,8 @@ mod tests {
         assert!(failed_entries(&[validation_error("", "invalid request body", None)], "now").is_empty());
     }
 
-    /// `resourceType`/`resourceId`/`resourceName`/`parentId`: the TS `Event`'s own field
-    /// names (`libs/sdk/src/core/differ.ts`), the wire format every `/sync` consumer (AIC
-    /// included) expects. `Event`/`EventKind` carry `#[serde(rename_all = ...)]` for this;
+    /// `resourceType`/`resourceId`/`resourceName`/`parentId`: the wire field names every
+    /// `/sync` consumer (AIC included) expects. `Event`/`EventKind` carry `#[serde(rename_all = ...)]` for this;
     /// asserting on the actual serialized keys here, rather than just trusting the
     /// attribute is still there, is what catches it if that attribute is ever lost.
     #[test]

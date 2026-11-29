@@ -1,13 +1,9 @@
-//! Ported from `libs/backend-apisix/e2e/validate.e2e-spec.ts`. Real network
-//! calls against a live APISIX (>= 3.17.0, same as the TS suite's own
-//! version gate) — see `e2e_apisix.rs`'s module doc for how to bring one up
-//! and run this file.
+//! Real network calls against a live APISIX (>= 3.17.0, the first release
+//! with the validate endpoint). See `e2e_apisix.rs`'s module doc for how to
+//! bring one up and run this file.
 //!
-//! Not ported: the TS "bad uri type" case (`uris: [123 as unknown as
-//! string]`) — it relies on bypassing TypeScript's compile-time check to
-//! smuggle a non-string into the array. `adc_sdk::resources::Route.uris` is
-//! `Vec<String>`, so that specific malformed shape can't be constructed at
-//! all; there's nothing to send.
+//! A non-string entry in `uris` is not covered: `adc_sdk::resources::Route.uris`
+//! is `Vec<String>`, so that malformed shape can't be constructed at all.
 
 use adc_backend_apisix::tests::Validator;
 use adc_sdk::{Event, EventKind, ResourceType};
@@ -17,8 +13,7 @@ mod common;
 use common::{apisix_version, client};
 
 /// `/apisix/admin/configs/validate` doesn't exist before 3.17.0 (a request
-/// gets a 404, surfaced as `BackendError::Unsupported`) — matches the TS
-/// suite's own `conditionalDescribe(semverCondition(gte, '3.17.0'))` gate.
+/// gets a 404, surfaced as `BackendError::Unsupported`).
 /// A macro rather than a plain function since it needs to `return` out of
 /// whichever `#[tokio::test]` function calls it.
 macro_rules! skip_below_3_17_0 {

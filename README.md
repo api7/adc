@@ -6,14 +6,15 @@ ADC is a command line utility that interfaces with API7 Enterprise and Apache AP
 
 The following backend types are supported in ADC:
 
-1. [API7 Enterprise](libs/backend-api7/README.md)
-2. [Apache APISIX](libs/backend-apisix/README.md)
+1. [API7 Enterprise](rust/crates/adc-backend-api7/README.md)
+2. [Apache APISIX](rust/crates/adc-backend-apisix/README.md)
+3. [Apache APISIX Standalone](rust/crates/adc-backend-apisix-standalone/README.md)
 
 ## Supported Converters
 
 The following converters are supported to convert API specifications to ADC configuration:
 
-1. [OpenAPI Spec 3](libs/converter-openapi/README.md)
+1. [OpenAPI Spec 3](docs/reference/openapi-converter.md)
 
 ## Installation
 
@@ -27,7 +28,7 @@ Or, you can download the appropriate binary from the [releases page](https://git
 
 Pre-built binaries for `amd64` and `arm64` on Linux, Windows, and macOS are available now.
 
-The binaries and the Docker images (`api7/adc:<version>`, also published to `ghcr.io/api7/adc`) are the Rust implementation. The JavaScript implementation is published as `adc_js_<version>_<os>_<arch>` archives and `api7/adc:<version>-js` images. The Linux binaries require glibc 2.28 or newer. See [Workflows](.github/workflows/README.md) and [tools](libs/tools/README.md) for the release details.
+The Docker images are published as `api7/adc:<version>`, also to `ghcr.io/api7/adc`. The Linux binaries require glibc 2.28 or newer. See [Workflows](.github/workflows/README.md) and [tools](libs/tools/README.md) for the release details.
 
 ## Configure ADC
 
@@ -108,29 +109,14 @@ See the [`docs/`](docs/README.md) folder for the CLI command reference, configur
 
 ## Development
 
-### Rust CLI
+### Build
 
-The default `adc` binary is built with Cargo:
+ADC is built with Cargo:
 
 ```bash
 cd rust
 cargo build --release -p adc-cli
 ./target/release/adc -h
-```
-
-### JavaScript CLI
-
-To build the JavaScript implementation, [install Nx](https://nx.dev/getting-started/installation) and run:
-
-```bash
-pnpm install
-nx build cli
-```
-
-To use the binary, run:
-
-```bash
-node dist/apps/cli/main.cjs -h
 ```
 
 ## License

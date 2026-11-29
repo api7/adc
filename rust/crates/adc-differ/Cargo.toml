@@ -13,9 +13,6 @@ serde_json = { workspace = true }
 criterion = "0.8.2"
 proptest = { workspace = true }
 
-[[bin]]
-name = "run_fixtures"
-path = "src/bin/run_fixtures.rs"
 
 [[bench]]
 name = "diff_bench"

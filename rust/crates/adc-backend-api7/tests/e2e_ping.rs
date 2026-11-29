@@ -1,6 +1,6 @@
 //! Real end-to-end tests against a live API7 Enterprise dashboard, not a
-//! mock. Requires `docker compose up -d` in `libs/backend-api7/e2e/assets`
-//! (the same stack the TS `backend-api7` e2e suite uses) — see
+//! mock. Requires `docker compose up -d` in `e2e/api7`.
+//! See
 //! `tests/common/mod.rs`'s module doc for how a dashboard gets bootstrapped
 //! into a usable state.
 //!

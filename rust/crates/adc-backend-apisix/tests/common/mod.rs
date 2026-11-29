@@ -44,7 +44,7 @@ pub fn backend() -> ApisixBackend {
 }
 
 /// The CI matrix runs this suite against every supported APISIX release
-/// (`BACKEND_APISIX_VERSION`, same env var the TS e2e suite reads) — falls
+/// (`BACKEND_APISIX_VERSION`) — falls
 /// back to a version high enough to exercise every version-gated code path
 /// when unset, for local runs against whatever's in the compose file. A
 /// value that's *present* but doesn't parse as a semver is almost

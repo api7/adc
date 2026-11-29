@@ -1,4 +1,4 @@
-//! Ported from `libs/differ/src/test/upstream.spec.ts`.
+//! Differ v4 upstream cases.
 
 use adc_differ::DifferV4;
 use adc_sdk::{EventType, ResourceType, utils::generate_id};

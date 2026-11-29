@@ -337,8 +337,7 @@ async fn stops_starting_new_groups_after_a_failure_by_default() {
     // is sent), so this doesn't depend on the server misbehaving either.
     // It's a real `operate` failure (not a version-gate rejection), so with
     // the default `exit_on_failure: true` it aborts the whole call as an
-    // `Err` rather than a partial result list — matching the TS
-    // implementation's `Observable` erroring out instead of completing.
+    // `Err` rather than a partial result list.
     let backend = backend();
     let bad_route_id = "e2e-op-bad-route";
     let consumer_username = "e2e_op_should_not_run";

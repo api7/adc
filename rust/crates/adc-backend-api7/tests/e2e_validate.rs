@@ -1,5 +1,5 @@
 //! Real end-to-end tests against a live API7 Enterprise dashboard, not a
-//! mock. Requires `docker compose up -d` in `libs/backend-api7/e2e/assets`
+//! mock. Requires `docker compose up -d` in `e2e/api7`
 //! — see `tests/common/mod.rs`'s module doc.
 //!
 //! Ignored by default; run with `cargo test -p adc-backend-api7 --test

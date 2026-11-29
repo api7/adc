@@ -1,8 +1,0 @@
-{
-  "main": "dist/apps/cli/main.cjs",
-  "assets": {
-    "main.js.map": "dist/apps/cli/main.cjs.map"
-  },
-  "output": "sea-prep.blob",
-  "disableExperimentalSEAWarning": true
-}
