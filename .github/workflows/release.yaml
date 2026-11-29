@@ -20,7 +20,7 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.os }}
     # Built on EL8 so the binary only needs glibc 2.28 or newer at runtime.
-    container: almalinux:8
+    container: almalinux:10
     permissions:
       contents: write
     steps:
