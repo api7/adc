@@ -40,7 +40,7 @@ rustls = { workspace = true }
 rustls-pemfile = "2"
 reqwest = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
-lru = "0.18"
+lru = "0.19"
 url = { workspace = true }
 http-body-util = "0.1"
 
