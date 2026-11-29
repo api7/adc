@@ -68,7 +68,7 @@ jobs:
           sleep 10
 
       # Run E2E tests against the live APISIX instances
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Run Rust E2E tests
         run: |
           rustup update stable
@@ -112,7 +112,7 @@ jobs:
       # Run E2E tests against the live cluster. Each test function
       # restarts every instance itself before it starts (see
       # adc-backend-apisix-standalone's tests/common/mod.rs).
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Run Rust E2E tests
         run: |
           rustup update stable
@@ -183,7 +183,7 @@ jobs:
           docker compose up -d
 
       # Run E2E tests
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Each test file below is its own process with no state shared
       # between them, but they all talk to the one dashboard instance
       # started above — so the admin login / password rotation / license
