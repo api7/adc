@@ -42,9 +42,9 @@ jobs:
       - name: Verify tag matches Cargo version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          CARGO_VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' rust/Cargo.toml)
+          CARGO_VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           if [ "$CARGO_VERSION" != "$RELEASE_VERSION" ]; then
-            echo "Tag version $RELEASE_VERSION does not match rust/Cargo.toml version $CARGO_VERSION"
+            echo "Tag version $RELEASE_VERSION does not match Cargo.toml version $CARGO_VERSION"
             exit 1
           fi
 
@@ -54,15 +54,13 @@ jobs:
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: rust -> target
           key: ${{ matrix.arch }}
       - name: Build adc-cli
-        working-directory: ./rust
         run: cargo build --release -p adc-cli
 
       - name: Check glibc floor
         run: |
-          MAX=$(objdump -T rust/target/release/adc | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          MAX=$(objdump -T target/release/adc | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
           echo "Highest required glibc symbol version: $MAX"
           if [ "$(printf '%s\n' "$MAX" GLIBC_2.28 | sort -V | tail -1)" != "GLIBC_2.28" ]; then
             echo "Binary requires $MAX, which is newer than the supported GLIBC_2.28"
@@ -71,7 +69,7 @@ jobs:
 
       - name: Split debug info
         run: |
-          BIN_DIR=rust/target/release
+          BIN_DIR=target/release
           objcopy --only-keep-debug "$BIN_DIR/adc" "$BIN_DIR/adc.debug"
           objcopy --strip-debug --strip-unneeded "$BIN_DIR/adc"
           objcopy --add-gnu-debuglink="$BIN_DIR/adc.debug" "$BIN_DIR/adc"
@@ -79,7 +77,7 @@ jobs:
       - name: Compress adc
         run: |
           mkdir -p release
-          BIN_DIR=rust/target/release
+          BIN_DIR=target/release
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.debug
 
@@ -159,17 +157,15 @@ jobs:
           rustup default stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: rust -> target
           key: ${{ matrix.arch }}
       - name: Build adc-cli
-        working-directory: ./rust
         run: cargo build --release -p adc-cli
 
       - name: Compress adc
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release | Out-Null
-          $binDir = "rust/target/release"
+          $binDir = "target/release"
           Compress-Archive -Path "$binDir/adc.exe" -DestinationPath "release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}.zip"
           Compress-Archive -Path "$binDir/adc.pdb" -DestinationPath "release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}_debuginfo.zip"
 
@@ -222,22 +218,19 @@ jobs:
           rustup default stable
           rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: rust -> target
       - name: Build adc-cli
-        working-directory: ./rust
         run: cargo build --release -p adc-cli --target ${{ matrix.target }}
 
       - name: Split debug info
         run: |
-          BIN_DIR=rust/target/${{ matrix.target }}/release
+          BIN_DIR=target/${{ matrix.target }}/release
           dsymutil "$BIN_DIR/adc" -o "$BIN_DIR/adc.dSYM"
           strip -S "$BIN_DIR/adc"
 
       - name: Compress adc
         run: |
           mkdir -p release
-          BIN_DIR=rust/target/${{ matrix.target }}/release
+          BIN_DIR=target/${{ matrix.target }}/release
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.dSYM
 

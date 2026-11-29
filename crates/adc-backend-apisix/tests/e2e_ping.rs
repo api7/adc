@@ -18,7 +18,7 @@ use common::TOKEN;
 
 fn read_asset(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../e2e/apisix/apisix_conf/mtls")
+        .join("../../e2e/apisix/apisix_conf/mtls")
         .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }

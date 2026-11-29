@@ -1,4 +1,4 @@
-//! Drift guard for `rust/schema.json`: fails if the committed export no
+//! Drift guard for `schema.json`: fails if the committed export no
 //! longer matches what `schemars` currently derives from
 //! `resources::Configuration`. Doesn't regenerate the file; a red test here means someone
 //! changed a `#[schemars(...)]`-relevant field and forgot to re-run
@@ -12,7 +12,7 @@ fn schema_json_is_consistent_with_the_current_resource_model() {
 
     let committed =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema.json")).expect(
-            "rust/schema.json should exist — run `cargo run -p adc-sdk --bin export-schema`",
+            "schema.json should exist — run `cargo run -p adc-sdk --bin export-schema`",
         );
 
     // Normalize CRLF -> LF on both sides: `current_json` is always built
@@ -22,6 +22,6 @@ fn schema_json_is_consistent_with_the_current_resource_model() {
     assert_eq!(
         current_json.replace("\r\n", "\n"),
         committed.replace("\r\n", "\n"),
-        "rust/schema.json is stale — re-run `cargo run -p adc-sdk --bin export-schema` from rust/ and commit the result"
+        "schema.json is stale — re-run `cargo run -p adc-sdk --bin export-schema` from the workspace root and commit the result"
     );
 }

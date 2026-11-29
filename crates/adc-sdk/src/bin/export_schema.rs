@@ -1,4 +1,4 @@
-//! Regenerates `rust/schema.json` from the current `resources::Configuration`
+//! Regenerates `schema.json` from the current `resources::Configuration`
 //! shape. Not part of the crate's public library API or the shipped `adc`
 //! CLI — a dev-only, standalone tool, not an `adc` subcommand.
 //!

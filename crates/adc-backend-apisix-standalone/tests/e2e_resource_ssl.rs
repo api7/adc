@@ -12,8 +12,8 @@ use adc_sdk::BackendSyncOptions;
 mod common;
 use common::{backend, diff, empty_configuration};
 
-const TEST_CERT: &str = include_str!("../../../../e2e/apisix-standalone/test-ssl.cer");
-const TEST_KEY: &str = include_str!("../../../../e2e/apisix-standalone/test-ssl.key");
+const TEST_CERT: &str = include_str!("../../../e2e/apisix-standalone/test-ssl.cer");
+const TEST_KEY: &str = include_str!("../../../e2e/apisix-standalone/test-ssl.key");
 
 async fn dump(backend: &Backend) -> Configuration {
     backend.dump().await.unwrap()

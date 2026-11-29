@@ -125,7 +125,7 @@ pub fn cache() -> &'static Cache {
 /// one test function would collide with (or be silently reused by) the
 /// next one to run against the same three containers.
 pub async fn restart_apisix() {
-    let compose_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/apisix-standalone");
+    let compose_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/apisix-standalone");
     let status = tokio::process::Command::new("docker")
         .args(["compose", "restart"])
         .current_dir(&compose_dir)

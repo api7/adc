@@ -60,7 +60,7 @@ fn apisix_version_supports_validate() -> bool {
 /// test here needs a clean document on all three real servers, since
 /// standalone has no per-test namespacing of its own.
 async fn restart_apisix() {
-    let compose_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/apisix-standalone");
+    let compose_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/apisix-standalone");
     let status = Command::new("docker")
         .args(["compose", "restart"])
         .current_dir(&compose_dir)

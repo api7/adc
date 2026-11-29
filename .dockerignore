@@ -2,4 +2,4 @@
 .gitignore
 *.md
 dist
-rust/target
+target

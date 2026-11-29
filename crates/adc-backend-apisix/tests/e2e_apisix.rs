@@ -18,7 +18,7 @@ use common::{apisix_version, client};
 
 fn read_asset(name: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../e2e/apisix")
+        .join("../../e2e/apisix")
         .join(name);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }

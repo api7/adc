@@ -6,9 +6,9 @@ ADC is a command line utility that interfaces with API7 Enterprise and Apache AP
 
 The following backend types are supported in ADC:
 
-1. [API7 Enterprise](rust/crates/adc-backend-api7/README.md)
-2. [Apache APISIX](rust/crates/adc-backend-apisix/README.md)
-3. [Apache APISIX Standalone](rust/crates/adc-backend-apisix-standalone/README.md)
+1. [API7 Enterprise](crates/adc-backend-api7/README.md)
+2. [Apache APISIX](crates/adc-backend-apisix/README.md)
+3. [Apache APISIX Standalone](crates/adc-backend-apisix-standalone/README.md)
 
 ## Supported Converters
 
@@ -114,7 +114,6 @@ See the [`docs/`](docs/README.md) folder for the CLI command reference, configur
 ADC is built with Cargo:
 
 ```bash
-cd rust
 cargo build --release -p adc-cli
 ./target/release/adc -h
 ```
