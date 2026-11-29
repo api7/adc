@@ -25,7 +25,5 @@ jobs:
         run: cargo build --workspace
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Generate differ benchmark fixtures
-        run: cargo run -p adc-differ --example gen_fixtures
       - name: Run unit tests
         run: cargo test --workspace
