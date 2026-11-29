@@ -20,7 +20,7 @@
 
 ## Running E2E tests locally
 
-The E2E tests are `#[ignore]`d and run against a live dashboard started from [`e2e/api7`](../../../e2e/api7/docker-compose.yaml) with `docker compose up -d`.
+The E2E tests are `#[ignore]`d and run against a live dashboard started from [`e2e/api7`](../../e2e/api7/docker-compose.yaml) with `docker compose up -d`.
 
 Export `API7_ADMIN_INITIAL_PASSWORD` before starting the dashboard. For a development image, generate a strong initial password with `export API7_ADMIN_INITIAL_PASSWORD="Aa1!$(openssl rand -hex 24)"`. For the older releases pinned in the E2E matrix, use the image's factory login password.
 

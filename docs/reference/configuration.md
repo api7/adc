@@ -4,7 +4,7 @@ ADC uses configuration files to define services, consumers, global rules, plugin
 
 This document describes the configuration file structure and variable syntax. See the [CLI Command Reference](./cli.md) for CLI usage.
 
-For the exhaustive schema, including every field and validation rule, use the generated [`schema.json`](../../rust/schema.json). It is exported from the resource model in the `adc-sdk` crate with `cargo run -p adc-sdk --bin export-schema`.
+For the exhaustive schema, including every field and validation rule, use the generated [`schema.json`](../../schema.json). It is exported from the resource model in the `adc-sdk` crate with `cargo run -p adc-sdk --bin export-schema`.
 
 ## Configuration File Structure
 

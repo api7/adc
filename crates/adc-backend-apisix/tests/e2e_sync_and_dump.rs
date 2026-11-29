@@ -284,11 +284,11 @@ async fn syncs_and_dumps_consumers_lifecycle() {
 async fn syncs_and_dumps_ssls_lifecycle() {
     let backend = backend();
     let cert = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/apisix/test-ssl.cer"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/apisix/test-ssl.cer"),
     )
     .unwrap();
     let key = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/apisix/test-ssl.key"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/apisix/test-ssl.key"),
     )
     .unwrap();
 

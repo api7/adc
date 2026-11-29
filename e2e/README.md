@@ -10,4 +10,4 @@ Docker Compose stacks and fixtures that the `#[ignore]`d end to end tests of the
 
 - The Rust tests locate these directories relative to the crate, for example `../../../e2e/apisix`, so moving a directory means updating the tests that read from it.
 - The image tags come from environment variables (`BACKEND_APISIX_IMAGE`, `API7_DASHBOARD_IMAGE`, `API7_IMAGE_TAG`), so the compose files carry a default tag and CI overrides it per matrix entry.
-- Instructions for running the API7 tests locally are in the [adc-backend-api7 README](../rust/crates/adc-backend-api7/README.md#running-e2e-tests-locally). Each test file's module doc says how to bring up its stack.
+- Instructions for running the API7 tests locally are in the [adc-backend-api7 README](../crates/adc-backend-api7/README.md#running-e2e-tests-locally). Each test file's module doc says how to bring up its stack.

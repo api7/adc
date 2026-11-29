@@ -7,7 +7,7 @@ Distribution assets that are not part of the CLI itself.
 The image is published to `docker.io/api7/adc` and `ghcr.io/api7/adc` by `.github/workflows/docker.yaml`, for `linux/amd64` and `linux/arm64`, from `src/docker/Dockerfile`. Release tags produce `<version>` and `latest`, and pushes to `main` produce `dev`.
 
 - The image builds `adc-cli` in `rust:1-trixie` and runs it on `gcr.io/distroless/cc-debian13:nonroot`. The runtime image provides glibc, libgcc and CA certificates, so the binary must stay glibc based. Moving to a static musl binary would require changing the base image as well.
-- The Docker build context is the repository root. `.dockerignore` excludes `rust/target`, keep it excluded or the context becomes very large.
+- The Docker build context is the repository root. `.dockerignore` excludes `target`, keep it excluded or the context becomes very large.
 - The entrypoint is the CLI binary itself, so arguments are passed straight to `adc`.
 
 ## Install script

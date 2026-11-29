@@ -505,7 +505,7 @@ fn derive_parent_id(resource_type: ResourceType, parent_name: Option<&str>) -> O
 }
 
 fn assets_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/api7")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../e2e/api7")
 }
 
 pub fn read_asset(name: &str) -> String {

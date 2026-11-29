@@ -12,7 +12,7 @@ Only the release related workflows are described here.
 | Rust debug info | `adc_<version>_<os>_<arch>_debuginfo.{tar.gz,zip}` | `adc.debug` (Linux), `adc.dSYM` (macOS), `adc.pdb` (Windows) |
 
 - `<os>` is `linux`, `darwin` or `windows`, `<arch>` is `amd64` or `arm64`.
-- The version comes from the tag. The Linux job fails the release when the tag does not match `version` under `[workspace.package]` in `rust/Cargo.toml`, so bump that first.
+- The version comes from the tag. The Linux job fails the release when the tag does not match `version` under `[workspace.package]` in `Cargo.toml`, so bump that first.
 - Pull requests with the `test/build` label build only the Rust archives and upload them as workflow artifacts.
 
 ### Linux glibc floor

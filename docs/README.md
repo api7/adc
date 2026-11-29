@@ -20,6 +20,6 @@ Start with the workflow guide if you are setting up ADC for the first time. Use 
 
 These files describe implementation-specific behavior for ADC backends:
 
-- [Apache APISIX backend](../rust/crates/adc-backend-apisix/README.md)
-- [Apache APISIX Standalone backend](../rust/crates/adc-backend-apisix-standalone/README.md)
-- [API7 Enterprise backend](../rust/crates/adc-backend-api7/README.md)
+- [Apache APISIX backend](../crates/adc-backend-apisix/README.md)
+- [Apache APISIX Standalone backend](../crates/adc-backend-apisix-standalone/README.md)
+- [API7 Enterprise backend](../crates/adc-backend-api7/README.md)

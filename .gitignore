@@ -36,4 +36,4 @@ test-output
 .claude/worktrees
 .claude/settings.local.json
 
-rust/target/
+/target/
