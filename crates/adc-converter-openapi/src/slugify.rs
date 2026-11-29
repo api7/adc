@@ -1,17 +1,17 @@
-//! Replicates a reference `slugify` implementation's default-options
-//! behavior (no options object — the only way this crate ever needs it
-//! called). Not a general-purpose slug function: casing is preserved (not
-//! lowercased), and the allowed character set is wider than the
-//! `[a-z0-9-]` most "slug" crates assume.
+//! Turns a name into an identifier-safe slug: characters are mapped through
+//! a replacement table, anything outside the allowed set is dropped, and
+//! each run of whitespace becomes a single hyphen. Not a general-purpose
+//! slug function: casing is preserved (not lowercased), and the allowed
+//! character set is wider than the `[a-z0-9-]` most "slug" crates assume.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use unicode_normalization::UnicodeNormalization;
 
-/// The same char->replacement table the reference implementation embeds
-/// (locale overrides omitted: adc never passes a `locale` option, so
-/// they'd never apply).
+/// Maps characters to their slug replacements, for example accented letters to
+/// their ASCII forms. Locale specific overrides are omitted because adc never
+/// passes a locale.
 static CHAR_MAP: LazyLock<HashMap<char, String>> = LazyLock::new(|| {
     let raw: HashMap<String, String> =
         serde_json::from_str(include_str!("slugify_charmap.json")).expect("bundled charmap is valid JSON");
@@ -22,16 +22,16 @@ static CHAR_MAP: LazyLock<HashMap<char, String>> = LazyLock::new(|| {
 /// through beyond `\w` (ASCII alphanumeric + `_`) and `\s`.
 const EXTRA_ALLOWED: &str = "$*+~.()'\"!-:@";
 
-/// The reference implementation's regex `\s` class, which isn't quite
-/// Rust's Unicode `White_Space` property: this matches U+FEFF (BOM) which
+/// The whitespace class used while slugifying, which isn't quite Rust's
+/// Unicode `White_Space` property: this matches U+FEFF (BOM) which
 /// `White_Space` doesn't, and `White_Space` matches U+0085 (NEL) which
 /// this doesn't.
-fn is_reference_whitespace(c: char) -> bool {
+fn is_slug_whitespace(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
 fn is_allowed(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || is_reference_whitespace(c) || EXTRA_ALLOWED.contains(c)
+    c.is_ascii_alphanumeric() || c == '_' || is_slug_whitespace(c) || EXTRA_ALLOWED.contains(c)
 }
 
 pub fn slugify(input: &str) -> String {
@@ -53,11 +53,11 @@ pub fn slugify(input: &str) -> String {
         mapped.extend(chunk.chars().filter(|&rc| is_allowed(rc)));
     }
 
-    let trimmed = mapped.trim_matches(is_reference_whitespace);
+    let trimmed = mapped.trim_matches(is_slug_whitespace);
     let mut result = String::with_capacity(trimmed.len());
     let mut prev_was_space = false;
     for c in trimmed.chars() {
-        if is_reference_whitespace(c) {
+        if is_slug_whitespace(c) {
             if !prev_was_space {
                 result.push('-');
             }
@@ -89,7 +89,7 @@ mod tests {
     // rather than only ever seeing it mixed with survivors.
     #[case::an_input_of_only_disallowed_characters_slugifies_to_empty("/?", "")]
     // U+FEFF (BOM) counts as whitespace here even though it isn't Unicode
-    // `White_Space` — see `is_reference_whitespace`'s doc comment.
+    // `White_Space` — see `is_slug_whitespace`'s doc comment.
     #[case::a_leading_bom_is_trimmed_away_like_whitespace("\u{feff}leading", "leading")]
     #[case::a_bom_in_the_middle_becomes_a_hyphen("a\u{feff}b", "a-b")]
     // U+0085 (NEL) is Unicode `White_Space` but doesn't count as whitespace

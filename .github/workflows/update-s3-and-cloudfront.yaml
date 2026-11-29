@@ -5,15 +5,13 @@ on:
       - main
     paths:
       - .github/workflows/update-s3-and-cloudfront.yaml
-      - libs/tools/project.json
-      - libs/tools/src/s3/install
+      - scripts/install
   pull_request:
     branches:
       - main
     paths:
       - .github/workflows/update-s3-and-cloudfront.yaml
-      - libs/tools/project.json
-      - libs/tools/src/s3/install
+      - scripts/install
 
 jobs:
   update-s3-and-cloudfront:
@@ -34,7 +32,7 @@ jobs:
       - name: Deploy
         if: github.event_name == 'push'
         # The path to the install script will be /adc/install
-        run: aws s3 sync ./libs/tools/src/s3 s3://api7ai-docs-resources/adc
+        run: aws s3 cp ./scripts/install s3://api7ai-docs-resources/adc/install
 
       - name: Invalidate CloudFront
         uses: chetan/invalidate-cloudfront-action@6adb1f613f4102ad81cd08a7ba83b8abe490cb8d # v2.4.2

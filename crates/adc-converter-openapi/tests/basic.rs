@@ -6,7 +6,7 @@
 //! Assertions look services/routes up by name rather than asserting on
 //! `services`/`routes` array position: this crate's `services` array order
 //! is a deliberate simplification (see the crate's own module doc), so
-//! it isn't something a parity test should pin down.
+//! it isn't something a test should pin down.
 
 use adc_sdk::Converter;
 use adc_sdk::resources::{Configuration, Service};
