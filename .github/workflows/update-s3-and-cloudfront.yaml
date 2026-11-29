@@ -5,13 +5,13 @@ on:
       - main
     paths:
       - .github/workflows/update-s3-and-cloudfront.yaml
-      - scripts/install
+      - scripts/install.sh
   pull_request:
     branches:
       - main
     paths:
       - .github/workflows/update-s3-and-cloudfront.yaml
-      - scripts/install
+      - scripts/install.sh
 
 jobs:
   update-s3-and-cloudfront:
@@ -31,8 +31,10 @@ jobs:
 
       - name: Deploy
         if: github.event_name == 'push'
-        # The path to the install script will be /adc/install
-        run: aws s3 cp ./scripts/install s3://api7ai-docs-resources/adc/install
+        # The path to the install script will be /adc/install. The content type
+        # is set explicitly because the .sh extension would otherwise make the
+        # CLI guess a different one than the object has always been served with.
+        run: aws s3 cp ./scripts/install.sh s3://api7ai-docs-resources/adc/install --content-type binary/octet-stream
 
       - name: Invalidate CloudFront
         uses: chetan/invalidate-cloudfront-action@6adb1f613f4102ad81cd08a7ba83b8abe490cb8d # v2.4.2
