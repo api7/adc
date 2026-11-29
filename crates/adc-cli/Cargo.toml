@@ -35,7 +35,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 http = { workspace = true }
 dashmap = { workspace = true }
 axum = { workspace = true }
-axum-server = { version = "0.8", features = ["tls-rustls"] }
+axum-server = { version = "0.9", features = ["tls-rustls"] }
 rustls = { workspace = true }
 rustls-pemfile = "2"
 reqwest = { workspace = true }
