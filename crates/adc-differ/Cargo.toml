@@ -10,18 +10,4 @@ adc-sdk = { path = "../adc-sdk" }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-criterion = "0.8.2"
 proptest = { workspace = true }
-
-
-[[bench]]
-name = "diff_bench"
-harness = false
-
-[[bench]]
-name = "apply_bench"
-harness = false
-
-[[bench]]
-name = "ideal_equal_bench"
-harness = false
