@@ -23,8 +23,7 @@ jobs:
       output: image
       push: ${{ github.event_name == 'push' }}
       platforms: linux/amd64,linux/arm64
-      file: libs/tools/src/docker/Dockerfile
-      job-name-prefix: rust
+      file: Dockerfile
       meta-images: |
         docker.io/api7/adc
         ghcr.io/api7/adc

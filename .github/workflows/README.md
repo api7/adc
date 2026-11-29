@@ -24,4 +24,8 @@ Only the release related workflows are described here.
 
 ## Docker images
 
-`docker.yaml` builds the images described in [libs/tools/README.md](../../libs/tools/README.md#docker-images). It runs on pushes to `main`, tags and pull requests, but only pushes images on `push` events.
+`docker.yaml` builds the root `Dockerfile` and publishes the image to `docker.io/api7/adc` and `ghcr.io/api7/adc` for `linux/amd64` and `linux/arm64`. Release tags produce `<version>` and `latest`, and pushes to `main` produce `dev`. The workflow runs on pushes to `main`, tags and pull requests, but only pushes images on `push` events.
+
+- The image builds `adc-cli` in `rust:1-trixie` and runs it on `gcr.io/distroless/cc-debian13:nonroot`. The runtime image provides glibc, libgcc and CA certificates, so the binary must stay glibc based. Moving to a static musl binary would require changing the base image as well.
+- The Docker build context is the repository root. `.dockerignore` excludes `target`, keep it excluded or the context becomes very large.
+- The entrypoint is the CLI binary itself, so arguments are passed straight to `adc`.

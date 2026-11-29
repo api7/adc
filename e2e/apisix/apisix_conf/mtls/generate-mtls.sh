@@ -5,10 +5,9 @@ set -e
 # `-extensions v3_ca`/`v3_req`, which only work if the system's default
 # openssl.cnf happens to define matching [v3_ca]/[v3_req] sections — it
 # often doesn't, silently producing a v1 certificate with no extensions at
-# all. rustls's webpki validator (used by the Rust e2e suite's HTTP client)
-# rejects v1 trust anchors outright, unlike Node's OpenSSL-backed TLS stack
-# which accepts them; -addext keeps this reproducible regardless of the
-# host's config.
+# all. rustls's webpki validator (used by the e2e suite's HTTP client)
+# rejects v1 trust anchors outright; -addext keeps this reproducible
+# regardless of the host's config.
 
 # For ROOT CA
 openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 36500 \
