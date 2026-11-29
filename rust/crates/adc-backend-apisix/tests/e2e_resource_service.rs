@@ -1,6 +1,5 @@
-//! Ported from `libs/backend-apisix/e2e/resources/service.e2e-spec.ts`.
-//! Real network calls against a live APISIX — see `e2e_apisix.rs`'s module
-//! doc for how to bring one up and run this file.
+//! Service resource tests. Real network calls against a live APISIX. See
+//! `e2e_apisix.rs`'s module doc for how to bring one up and run this file.
 
 use adc_backend_apisix::tests::Fetcher;
 use adc_sdk::Backend as _;

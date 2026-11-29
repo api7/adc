@@ -1,5 +1,4 @@
-//! Ported from `libs/backend-apisix-standalone/e2e/validate.e2e-spec.ts`.
-//! Real network calls against a live standalone APISIX instance — see
+//! Real network calls against a live standalone APISIX instance. See
 //! `common`'s module doc for how to bring one up and run this file.
 //!
 //! Deliberately thin: `Backend::validate` is a straight delegation to
@@ -11,8 +10,7 @@
 //!
 //! Requires apisix >= 3.17.0 (the endpoint itself doesn't exist before
 //! that — confirmed against a real instance by `adc-backend-apisix`'s own
-//! e2e suite), not the 3.16.0 the TS suite's `validate.e2e-spec.ts` gates
-//! on for this backend specifically.
+//! e2e suite).
 
 use adc_sdk::resources::{self as adc, Configuration};
 use adc_sdk::Backend as _;

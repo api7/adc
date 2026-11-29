@@ -18,8 +18,8 @@ Start with the workflow guide if you are setting up ADC for the first time. Use 
 
 ## Component Notes
 
-These files describe implementation-specific behavior for ADC backends and converters:
+These files describe implementation-specific behavior for ADC backends:
 
-- [Apache APISIX backend](../libs/backend-apisix/README.md)
-- [API7 Enterprise backend](../libs/backend-api7/README.md)
-- [OpenAPI converter](../libs/converter-openapi/README.md)
+- [Apache APISIX backend](../rust/crates/adc-backend-apisix/README.md)
+- [Apache APISIX Standalone backend](../rust/crates/adc-backend-apisix-standalone/README.md)
+- [API7 Enterprise backend](../rust/crates/adc-backend-api7/README.md)

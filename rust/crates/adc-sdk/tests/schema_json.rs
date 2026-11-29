@@ -1,8 +1,6 @@
 //! Drift guard for `rust/schema.json`: fails if the committed export no
 //! longer matches what `schemars` currently derives from
-//! `resources::Configuration` — the same role as the TS SDK's own
-//! `schema-json.spec.ts` ("should check schema.json is consistent with git
-//! HEAD"). Doesn't regenerate the file; a red test here means someone
+//! `resources::Configuration`. Doesn't regenerate the file; a red test here means someone
 //! changed a `#[schemars(...)]`-relevant field and forgot to re-run
 //! `cargo run -p adc-sdk --bin export-schema` and commit the result.
 

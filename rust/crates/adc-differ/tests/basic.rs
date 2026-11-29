@@ -1,5 +1,4 @@
-//! Ported from `libs/differ/src/test/basic.spec.ts` (V4 cases only — this
-//! crate only implements the differ v4 algorithm, not the older v3).
+//! Differ v4 basic create, update and delete cases.
 
 use std::collections::HashMap;
 

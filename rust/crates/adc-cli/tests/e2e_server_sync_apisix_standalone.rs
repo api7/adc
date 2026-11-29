@@ -8,8 +8,8 @@
 //! end through a real HTTP request to a real spawned `adc` process — the
 //! same black-box pattern `ingress_server_sigint.rs` uses.
 //!
-//! CI runs this against a version matrix (`BACKEND_APISIX_VERSION`, same env var the TS
-//! suite reads), all still below the 3.19.0 `?wait`-confirmation gate — every successful
+//! CI runs this against a version matrix (`BACKEND_APISIX_VERSION`), all
+//! still below the 3.19.0 `?wait`-confirmation gate, so every successful
 //! write is therefore always `confirmed` regardless of the raw status APISIX itself returns.
 //! The `>= 3.19 and 202 → accepted, not applied` branch has no real gateway to test against
 //! yet; `operator.rs`'s own unit tests are the only coverage for it. Below 3.15.0, APISIX has
@@ -60,7 +60,7 @@ fn apisix_version_supports_validate() -> bool {
 /// test here needs a clean document on all three real servers, since
 /// standalone has no per-test namespacing of its own.
 async fn restart_apisix() {
-    let compose_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../libs/backend-apisix-standalone/e2e/assets");
+    let compose_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/apisix-standalone");
     let status = Command::new("docker")
         .args(["compose", "restart"])
         .current_dir(&compose_dir)

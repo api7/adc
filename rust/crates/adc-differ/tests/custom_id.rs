@@ -1,4 +1,4 @@
-//! Ported from `libs/differ/src/test/custom-id.spec.ts`.
+//! Differ v4 custom id cases.
 
 use adc_differ::DifferV4;
 use adc_sdk::{EventKind, ResourceType, utils::generate_id};

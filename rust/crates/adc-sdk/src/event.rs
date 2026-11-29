@@ -24,7 +24,7 @@ pub enum EventType {
 /// `#[serde(tag = "type")]` keeps the wire format identical to a flat struct with
 /// a `type` discriminant field: `{"type": "create", "newValue": ...}`.
 ///
-/// `rename_all_fields` matches the TS `Event`'s own camelCase (`oldValue`/`newValue`):
+/// `rename_all_fields` produces camelCase field names (`oldValue`/`newValue`).
 /// `rename_all` alone only renames the variant names, not the fields inside them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
@@ -84,10 +84,9 @@ impl EventKind {
 
 /// A single detected change between local and remote configuration for one resource.
 ///
-/// `rename_all = "camelCase"` matches the TS `Event`'s own field names
-/// (`resourceType`/`resourceId`/`resourceName`/`parentId`): the wire format this was
-/// ported from, and what every consumer of the `/sync` and `/validate` responses (AIC
-/// included) still expects.
+/// `rename_all = "camelCase"` gives the wire field names
+/// (`resourceType`/`resourceId`/`resourceName`/`parentId`) that every consumer of the
+/// `/sync` and `/validate` responses (AIC included) expects.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {

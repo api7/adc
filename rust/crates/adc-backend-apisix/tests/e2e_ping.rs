@@ -1,11 +1,10 @@
-//! Ported from `libs/backend-apisix/e2e/ping.e2e-spec.ts`. Real network
-//! calls against a live APISIX (plain HTTP on :19180, mTLS on :29180) — see
-//! `e2e_apisix.rs`'s module doc for how to bring one up and run this file.
+//! Real network calls against a live APISIX (plain HTTP on :19180, mTLS on
+//! :29180). See `e2e_apisix.rs`'s module doc for how to bring one up and run
+//! this file.
 //!
-//! Exact error text isn't asserted where TS checks for one: Node's TLS
-//! stack (OpenSSL) and Rust's (rustls) report connection/certificate
-//! failures in their own wording — what's portable is *that* the call
-//! fails and, where meaningful, which `BackendError` variant it fails as.
+//! Exact TLS error text isn't asserted, because rustls words connection and
+//! certificate failures in its own way. The tests check that the call fails
+//! and, where meaningful, which `BackendError` variant it fails as.
 
 use adc_backend_apisix::Backend as ApisixBackend;
 use adc_backend_core::{HttpClient, HttpClientConfig, TlsConfig};
@@ -19,7 +18,7 @@ use common::TOKEN;
 
 fn read_asset(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../libs/backend-apisix/e2e/assets/apisix_conf/mtls")
+        .join("../../../e2e/apisix/apisix_conf/mtls")
         .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }

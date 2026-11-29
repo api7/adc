@@ -5,8 +5,7 @@
 //! involve (a service vs. its inline upstream, one plugin_metadata entry vs.
 //! another); this one seeds one resource of all 8 wire collections at once
 //! and asserts the *entire rest of the document* is untouched after a change
-//! to just one of them — the full matrix, not a handful of pairs. No TS
-//! reference spec to port from. Real network calls against a live
+//! to just one of them — the full matrix, not a handful of pairs. Real network calls against a live
 //! 3-instance standalone APISIX cluster — see `common`'s module doc for how
 //! to bring one up and run this file.
 
@@ -20,8 +19,8 @@ use serde_json::json;
 mod common;
 use common::{backend, base_service, base_upstream, diff, empty_configuration};
 
-const TEST_CERT: &str = include_str!("../../../../libs/backend-apisix-standalone/e2e/assets/test-ssl.cer");
-const TEST_KEY: &str = include_str!("../../../../libs/backend-apisix-standalone/e2e/assets/test-ssl.key");
+const TEST_CERT: &str = include_str!("../../../../e2e/apisix-standalone/test-ssl.cer");
+const TEST_KEY: &str = include_str!("../../../../e2e/apisix-standalone/test-ssl.key");
 
 async fn dump(backend: &Backend) -> Configuration {
     backend.dump().await.unwrap()

@@ -1,5 +1,4 @@
-//! Rust-side regression tests (not ported from TS) covering bugs found
-//! during development of this crate.
+//! Regression tests covering bugs found during development of this crate.
 
 use std::collections::HashMap;
 

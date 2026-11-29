@@ -3,9 +3,8 @@
 //! bring one up. Unlike APISIX's static admin key, a fresh API7 dashboard
 //! needs a session login + password rotation + license activation + token
 //! generation dance before any admin API call works at all — this module
-//! ports that dance from the TS e2e suite's `e2e/support/global-setup.ts`,
-//! so a bare `cargo test --ignored` against a freshly `docker compose up`'d
-//! dashboard works standalone, without going through the TS suite first.
+//! runs that dance, so a bare `cargo test --ignored` against a freshly
+//! `docker compose up`'d dashboard works standalone.
 #![allow(dead_code)]
 
 use std::env;
@@ -51,7 +50,7 @@ pub fn gateway_group() -> String {
 
 /// The dashboard version under test, from the same env var the CI matrix
 /// sets — used to skip a test scenario that only applies above/below a
-/// given release, the same role `semverCondition` plays in the TS suite.
+/// given release.
 /// Unset (a local run against whatever's in the compose file) is treated
 /// as "newest", so every version-gated scenario runs by default.
 pub fn server_version() -> semver::Version {
@@ -94,7 +93,7 @@ impl DashboardSession {
         Self { client, base }
     }
 
-    /// Ports `global-setup.ts`'s `waitForDashboard`: polls until the
+    /// Polls until the
     /// dashboard answers at all (any HTTP response, not a connection
     /// error), rather than assuming it's ready right after `docker compose
     /// up -d` returns.
@@ -180,12 +179,12 @@ async fn activate_license(session: &DashboardSession, license: &Option<String>) 
     }
 }
 
-/// Ports `global-setup.ts`'s `initUser`: log in, then rotate the password —
+/// Logs in, then rotates the password:
 /// a fresh account rejects everything else (including, it turns out,
 /// minting an API token) until this happens, *even* for the throwaway
 /// invited user `bootstrap_token` creates below, not just the built-in
-/// `admin` account. `first_time` gates license activation only (TS's
-/// `firstTime` param); the password rotation itself always runs.
+/// `admin` account. `first_time` gates license activation only; the
+/// password rotation itself always runs.
 async fn init_user(
     session: &DashboardSession,
     username: &str,
@@ -195,8 +194,7 @@ async fn init_user(
     version: &semver::Version,
     license: &Option<String>,
 ) {
-    // Unlike the TS suite (a single Jest `globalSetup` run shared by every
-    // spec file), each of this crate's e2e test binaries is its own
+    // Each of this crate's e2e test binaries is its own
     // process and independently bootstraps against the same live
     // dashboard. Whichever binary runs first rotates `admin`'s password
     // for real; every one after that finds the original password already
@@ -208,7 +206,7 @@ async fn init_user(
         session.login(username, new_password).await;
         return;
     }
-    // Mirrors the TS suite: on dashboards older than 3.2.15 the license
+    // On dashboards older than 3.2.15 the license
     // must be uploaded before the password can be changed at all.
     if first_time && *version < semver::Version::new(3, 2, 15) {
         activate_license(session, license).await;
@@ -226,13 +224,10 @@ async fn init_user(
     }
 }
 
-/// Ports `global-setup.ts`'s `initUser` + `generateToken`: log in as the
-/// default admin, rotate the password (a fresh dashboard rejects most
+/// Logs in as the default admin, rotates the password (a fresh dashboard rejects most
 /// endpoints until this happens), activate the license, then provision a
 /// throwaway super-admin user (also password-rotated) and mint an API
-/// token from it — exactly the TS suite's own bootstrap, so a fresh
-/// dashboard behaves identically regardless of which suite talks to it
-/// first.
+/// token from it.
 async fn bootstrap_token() -> String {
     let session = DashboardSession::new(server());
     session.wait_ready().await;
@@ -300,7 +295,7 @@ async fn bootstrap_token() -> String {
 
 static TOKEN: OnceCell<String> = OnceCell::const_new();
 
-/// A pre-minted `TOKEN` env var (e.g. handed off by a TS e2e run against
+/// A pre-minted `TOKEN` env var (e.g. handed off by an earlier run against
 /// the same dashboard) short-circuits the dance; otherwise it runs once
 /// per test binary and every test shares the result.
 pub async fn token() -> String {
@@ -510,7 +505,7 @@ fn derive_parent_id(resource_type: ResourceType, parent_name: Option<&str>) -> O
 }
 
 fn assets_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../libs/backend-api7/e2e/assets")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/api7")
 }
 
 pub fn read_asset(name: &str) -> String {
@@ -534,9 +529,9 @@ fn resource_type_from_fixture_str(value: &str) -> ResourceType {
     }
 }
 
-/// Loads a `testdata/*.json` fixture — a plain JSON array of events in the
-/// TS suite's own camelCase field names (`resourceType`/`resourceId`/...),
-/// which is also `Event`'s own wire shape (`Serialize`-only, no `Deserialize`
+/// Loads a `testdata/*.json` fixture — a plain JSON array of events in
+/// camelCase field names (`resourceType`/`resourceId`/...),
+/// which is `Event`'s own wire shape (`Serialize`-only, no `Deserialize`
 /// impl exists) — so this reads the raw JSON structurally instead of adding
 /// one just for this fixture-loading path.
 pub fn load_events_fixture(name: &str) -> Vec<Event> {
@@ -583,7 +578,7 @@ pub fn load_events_fixture(name: &str) -> Vec<Event> {
         .collect()
 }
 
-/// A `serde_json::Value`-based stand-in for Jest's `toMatchObject`: every
+/// A `serde_json::Value`-based partial-match assertion: every
 /// key `expected` declares must be present in `actual` and itself match
 /// (recursively, for nested objects); an array in `expected` must have the
 /// same length as `actual`'s, with each element matching positionally by

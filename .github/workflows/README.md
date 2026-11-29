@@ -4,13 +4,12 @@ Only the release related workflows are described here.
 
 ## Release artifacts
 
-`release.yaml` runs on `v*.*.*` tags and uploads archives to the GitHub release. The Rust CLI is the primary implementation and the JavaScript CLI is published under an `adc_js_` prefix.
+`release.yaml` runs on `v*.*.*` tags and uploads archives to the GitHub release.
 
 | Implementation | Archive name | Binary inside |
 |---|---|---|
 | Rust | `adc_<version>_<os>_<arch>.{tar.gz,zip}` | `adc` |
 | Rust debug info | `adc_<version>_<os>_<arch>_debuginfo.{tar.gz,zip}` | `adc.debug` (Linux), `adc.dSYM` (macOS), `adc.pdb` (Windows) |
-| JavaScript | `adc_js_<version>_<os>_<arch>.{tar.gz,zip}` | `adc` |
 
 - `<os>` is `linux`, `darwin` or `windows`, `<arch>` is `amd64` or `arm64`.
 - The version comes from the tag. The Linux job fails the release when the tag does not match `version` under `[workspace.package]` in `rust/Cargo.toml`, so bump that first.

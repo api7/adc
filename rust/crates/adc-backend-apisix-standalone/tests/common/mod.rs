@@ -1,8 +1,7 @@
 //! Shared scaffolding for this crate's real-e2e test files: three live
 //! standalone APISIX admin APIs, all sharing the same static admin key —
-//! see `libs/backend-apisix-standalone/e2e/assets/docker-compose.yaml` (the
-//! same fixture the TS suite uses) for how to bring them up, or
-//! `.github/workflows/e2e.yaml`'s `apisix-standalone-rust` job for how CI
+//! see `e2e/apisix-standalone/docker-compose.yaml` for how to bring them up, or
+//! `.github/workflows/e2e.yaml`'s `apisix-standalone` job for how CI
 //! does it. Not every test file uses every item here, so dead-code warnings
 //! are suppressed at the module level rather than per item.
 #![allow(dead_code)]
@@ -38,8 +37,8 @@ pub fn backend_options(servers: Vec<String>, cache_key: &str) -> adc_backend_api
     }
 }
 
-/// A backend against just `SERVER1` — matches most of the TS suite's
-/// `describe` blocks, which only ever exercise a single instance.
+/// A backend against just `SERVER1` — used by most tests, which only
+/// exercise a single instance.
 pub fn backend(cache_key: &str) -> Backend {
     Backend::new(backend_options(vec![SERVER1.to_string()], cache_key)).unwrap()
 }
@@ -51,14 +50,13 @@ pub fn backend_for(server: &str, cache_key: &str) -> Backend {
     Backend::new(backend_options(vec![server.to_string()], cache_key)).unwrap()
 }
 
-/// A backend against all three servers, mirroring the TS suite's `servers`/
-/// `tokens` comma-joined constants.
+/// A backend against all three servers, for multi-server scenarios.
 pub fn backend_multi(cache_key: &str) -> Backend {
     Backend::new(backend_options(vec![SERVER1.to_string(), SERVER2.to_string(), SERVER3.to_string()], cache_key)).unwrap()
 }
 
 /// The CI matrix runs this suite against every supported APISIX release
-/// (`BACKEND_APISIX_VERSION`, same env var the TS e2e suite reads) — falls
+/// (`BACKEND_APISIX_VERSION`) — falls
 /// back to a version high enough to exercise every version-gated code path
 /// when unset, for local runs against whatever's in the compose file.
 pub fn apisix_version() -> semver::Version {
@@ -68,7 +66,7 @@ pub fn apisix_version() -> semver::Version {
     }
 }
 
-/// Mirrors `support/utils.ts`'s `createEvent`'s id-generation rule: most
+/// Id-generation rule for test events: most
 /// resource types hash `parent_name.resource_name` (or just `resource_name`
 /// with no parent); consumers/global rules/plugin metadata use their name
 /// as-is (they're addressed by it directly, not a derived hash); SSLs hash
@@ -120,15 +118,14 @@ pub fn cache() -> &'static Cache {
     Cache::global()
 }
 
-/// Wipes every standalone instance back to an empty config, the same way
-/// the TS suite's own `restartAPISIX()` (a `docker compose restart` in
-/// `libs/backend-apisix-standalone/e2e/assets`) does before each scenario —
-/// standalone's declarative document lives entirely on the live servers,
+/// Wipes every standalone instance back to an empty config, with a
+/// `docker compose restart` in `e2e/apisix-standalone` before each scenario.
+/// Standalone's declarative document lives entirely on the live servers,
 /// with no per-test namespacing, so without this, resources left behind by
 /// one test function would collide with (or be silently reused by) the
 /// next one to run against the same three containers.
 pub async fn restart_apisix() {
-    let compose_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../libs/backend-apisix-standalone/e2e/assets");
+    let compose_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/apisix-standalone");
     let status = tokio::process::Command::new("docker")
         .args(["compose", "restart"])
         .current_dir(&compose_dir)
@@ -189,11 +186,9 @@ async fn wait_until_ready(server: &str) {
 }
 
 /// Runs the real differ (not a stand-in) between a desired `local`
-/// configuration and the `remote` one a dump just returned — the same way
-/// the TS suite's own `Differ.diff(config, await dumpConfiguration(backend))`
-/// calls work, and `adc-backend-api7`'s e2e suite's own `common::diff`. Used
-/// wherever the TS spec builds events via `Differ.diff` rather than its
-/// hand-rolled `createEvent`/`updateEvent`/`deleteEvent` — an `Update`
+/// configuration and the `remote` one a dump just returned, like
+/// `adc-backend-api7`'s e2e suite's own `common::diff`. Used wherever a
+/// scenario needs a real diff rather than a hand-built event. An `Update`
 /// event's `diff` field content matters for standalone specifically (a
 /// SERVICE update only touches the `services` collection when the diff
 /// shows more than just its `upstream` changed), so those scenarios need a

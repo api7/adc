@@ -1,14 +1,10 @@
-//! Ported from `libs/backend-apisix/e2e/sync-and-dump-1.e2e-spec.ts`. Real
-//! network calls against a live APISIX — see `e2e_apisix.rs`'s module doc
-//! for how to bring one up and run this file.
+//! Real network calls against a live APISIX. See `e2e_apisix.rs`'s module
+//! doc for how to bring one up and run this file.
 //!
-//! Each TS `describe` block (a sequence of dependent `it`s sharing mutable
-//! state) becomes one `#[tokio::test]` function running the same
-//! create/dump/update/dump/delete/dump sequence linearly. Assertions that
-//! depended on etcd's incidental list-return order (`services[0]` /
-//! `services[1]`) are rewritten to find by id instead — that ordering was
-//! never a property of *our* code, just an accident of how etcd happens to
-//! range-scan keys, so asserting on it would be testing the wrong thing.
+//! Each scenario is one `#[tokio::test]` function running a
+//! create/dump/update/dump/delete/dump sequence linearly. Assertions find
+//! resources by id rather than by list position, because etcd's list order
+//! is an accident of how it range-scans keys, not a property of this code.
 
 use std::time::Duration;
 
@@ -22,8 +18,7 @@ use serde_json::json;
 mod common;
 use common::{apisix_version, backend};
 
-/// Mirrors `createEvent`'s `resourceId` derivation in
-/// `libs/backend-apisix/e2e/support/utils.ts`: APISIX keys consumers,
+/// Derives an event's `resourceId`: APISIX keys consumers,
 /// global rules and plugin metadata by their literal name (not a content
 /// hash), everything else by `generate_id(name)` — or, when nested under a
 /// parent, `generate_id("parent.name")`.
@@ -171,7 +166,7 @@ async fn syncs_and_dumps_service_with_routes_lifecycle() {
     assert_eq!(routes[0].name, route2_name);
 
     sync_ok(&backend, vec![delete_child(ResourceType::Route, route2_name, service_name)]).await;
-    // See the TS spec's comment: APISIX checks referential integrity
+    // APISIX checks referential integrity
     // against its own etcd-watch-derived in-memory cache, which lags
     // slightly behind the admin API write that created the delete event —
     // deleting a service right after its last route needs a short pause or
@@ -219,8 +214,7 @@ async fn syncs_and_dumps_service_with_stream_route_lifecycle() {
         // — `generate_id("{parent}.{name}")` per this file's `resource_id`
         // helper, *not* the literal name (confirmed the hard way: this
         // fixture's id and name aren't the same string, unlike some other
-        // e2e files' fixtures) — matches the TS suite's `Dump (<3.8.0)`
-        // case.
+        // e2e files' fixtures).
         assert_eq!(stream_routes[0].name, generate_id(&format!("{service_name}.{stream_route_name}")));
     }
 
@@ -290,11 +284,11 @@ async fn syncs_and_dumps_consumers_lifecycle() {
 async fn syncs_and_dumps_ssls_lifecycle() {
     let backend = backend();
     let cert = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../libs/backend-apisix/e2e/assets/test-ssl.cer"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/apisix/test-ssl.cer"),
     )
     .unwrap();
     let key = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../libs/backend-apisix/e2e/assets/test-ssl.key"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../e2e/apisix/test-ssl.key"),
     )
     .unwrap();
 

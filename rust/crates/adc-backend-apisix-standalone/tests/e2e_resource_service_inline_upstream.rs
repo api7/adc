@@ -1,14 +1,10 @@
-//! Ported from
-//! `libs/backend-apisix-standalone/e2e/resources/service-inline-upstream.e2e-spec.ts`.
-//! Real network calls against a live 3-instance standalone APISIX cluster —
-//! see `common`'s module doc for how to bring one up and run this file.
+//! Service inline upstream tests. Real network calls against a live
+//! 3-instance standalone APISIX cluster. See `common`'s module doc for how
+//! to bring one up and run this file.
 //!
-//! The TS suite pins `stableTimestamp()` (via `vi.mock`) to exact values
-//! (100/200/300/400) and asserts every `modifiedIndex`/`*_conf_version`
-//! against them directly. This crate has no clock-injection seam — adding
-//! one purely to make a handful of assertions exact would be a production
-//! code change made only to serve a test, not because anything real needs
-//! it — so this port checks the same underlying invariants a different way:
+//! This crate has no clock-injection seam, and adding one purely to make a
+//! handful of assertions exact would be a production code change made only
+//! to serve a test. So the tests check invariants instead:
 //! a service's own `modifiedIndex` must stay fixed across an upstream-only
 //! update (and only the `upstreams` collection's version moves), and each
 //! subsequent write's timestamp must be strictly greater than the last.

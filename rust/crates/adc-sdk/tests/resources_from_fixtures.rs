@@ -1,5 +1,5 @@
 //! Deserializes real resource bodies taken from `fixtures/differ/*.json`
-//! (the TS/Rust differ parity fixtures) into the typed `resources::*` structs,
+//! into the typed `resources::*` structs,
 //! to confirm field names/optionality/nesting match what real ADC configs
 //! actually look like. Not a test of semantic validation (`.refine()` rules
 //! aren't implemented yet) — only that well-formed resource bodies parse.

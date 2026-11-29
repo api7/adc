@@ -1,4 +1,4 @@
-//! Ported from `libs/differ/src/test/usecase.spec.ts`.
+//! Differ v4 use case scenarios.
 
 use adc_differ::DifferV4;
 use adc_sdk::{DefaultValue, EventKind, ResourceType, utils::generate_id};
