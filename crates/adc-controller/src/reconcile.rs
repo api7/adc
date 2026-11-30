@@ -94,15 +94,23 @@ pub async fn pass(
         conflicts = merged.conflicts.len(),
         "merged the ADCConfig resources"
     );
-    for rejection in merged.rejected.iter().chain(&merged.conflicts) {
-        let reason = match &rejection.reason {
-            merge::RejectReason::InvalidConfig(message) => message.clone(),
-            merge::RejectReason::Conflict { key, with } => format!(
-                "{:?} id {} is already owned by {}/{}",
-                key.resource_type, key.id, with.namespace, with.name
-            ),
-        };
-        tracing::warn!("ADCConfig {}/{} not accepted: {reason}", rejection.cr.namespace, rejection.cr.name);
+    for rejection in &merged.rejected {
+        if let merge::RejectReason::InvalidConfig(message) = &rejection.reason {
+            tracing::warn!("ADCConfig {}/{} not accepted: {message}", rejection.cr.namespace, rejection.cr.name);
+        }
+    }
+    for conflict in &merged.conflicts {
+        if let merge::RejectReason::Conflict { key, with } = &conflict.reason {
+            tracing::warn!(
+                "{:?} {} left out of ADCConfig {}/{}: its id is already owned by {}/{}",
+                key.resource_type,
+                key.id,
+                conflict.cr.namespace,
+                conflict.cr.name,
+                with.namespace,
+                with.name
+            );
+        }
     }
 
     let mut held = Quarantine::default();
@@ -398,6 +406,19 @@ mod tests {
         let (_backend, ctx) = setup(Scripted::new(), BackendKind::Apisix);
         pass(&ctx, arcs(&[make("broken", 1, "services: [")]), &mut PassState::default(), false).await.unwrap();
         assert!(logs.text().contains("no ADCConfig was accepted"), "{}", logs.text());
+    }
+
+    #[tokio::test]
+    async fn pass_logs_a_conflict_as_an_excluded_resource_not_a_rejected_config() {
+        let (logs, _guard) = capture_logs();
+        let (_backend, ctx) = setup(Scripted::new(), BackendKind::Apisix);
+        let first = "services:\n  - name: x\n    id: x\n    upstream:\n      nodes:\n        - host: h\n          port: 80\n          weight: 1\n";
+        let second = format!("{first}  - name: y\n    id: y\n    upstream:\n      nodes:\n        - host: h\n          port: 80\n          weight: 1\n");
+        let crs = [make("a", 1, first), make("b", 2, &second)];
+        pass(&ctx, arcs(&crs), &mut PassState::default(), false).await.unwrap();
+        let text = logs.text();
+        assert!(text.contains("left out of ADCConfig ns/b"), "{text}");
+        assert!(!text.contains("ns/b not accepted"), "{text}");
     }
 
     #[test]

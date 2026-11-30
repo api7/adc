@@ -70,6 +70,12 @@ async fn main() {
         Ok(()) if is_daemon => {}
         Ok(()) => progress::finish_ok(),
         Err(CliError::AlreadyReported) => std::process::exit(1),
+        // The controller promises one log object per line in the JSON format,
+        // so its failure goes through the logger too.
+        Err(err) if is_controller => {
+            tracing::error!("{err}");
+            std::process::exit(1);
+        }
         Err(err) => {
             eprintln!("Error: {err}");
             std::process::exit(1);
