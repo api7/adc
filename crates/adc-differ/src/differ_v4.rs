@@ -502,8 +502,7 @@ fn set_key(v: &mut Value, key: &str, value: Value) {
 /// Event ordering table: deletions precede creates, children are deleted
 /// before their parents (routes before services, credentials before
 /// consumers), SSL creates precede routes (SSL may be referenced by upstream
-/// mTLS and must exist first). Combos not
-/// listed here sort last.
+/// mTLS and must exist first). Combos not listed here sort last.
 fn order_priority(resource_type: ResourceType, event_type: EventType) -> u32 {
     use EventType::*;
     use ResourceType::*;
