@@ -49,13 +49,25 @@ async fn a_route_failing_because_its_service_failed_is_not_quarantined() {
 #[ignore]
 async fn resources_without_the_selector_labels_survive_a_pass() {
     let backend = backend(KIND, SERVER);
-    let everything = unfiltered_apisix(SERVER);
-    wipe(everything.as_ref(), KIND).await;
-    push_foreign(everything.as_ref(), KIND, &services(&[service("foreign", false, &[])])).await;
+    wipe(backend.as_ref(), KIND).await;
+    push_foreign(backend.as_ref(), KIND, &services(&[service("foreign", false, &[])])).await;
 
     pass(backend.as_ref(), KIND, &services(&[service("ours", false, &[])]), Quarantine::default()).await;
-    assert_eq!(service_names(backend.as_ref()).await, vec!["ours"], "the selector view shows only what it matches");
-    assert_eq!(service_names(everything.as_ref()).await, vec!["foreign", "ours"], "the foreign service must survive");
+    assert_eq!(service_names(backend.as_ref()).await, vec!["foreign", "ours"]);
 
-    wipe(everything.as_ref(), KIND).await;
+    wipe(backend.as_ref(), KIND).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_foreign_resource_with_the_same_id_is_not_overwritten() {
+    let backend = backend(KIND, SERVER);
+    wipe(backend.as_ref(), KIND).await;
+    push_foreign(backend.as_ref(), KIND, &service_with_id("theirs", "shared")).await;
+
+    let outcome = pass(backend.as_ref(), KIND, &service_with_id("ours", "shared"), Quarantine::default()).await;
+    assert_eq!(quarantine_of(outcome).entries().count(), 1);
+    assert_eq!(service_names(backend.as_ref()).await, vec!["theirs"]);
+
+    wipe(backend.as_ref(), KIND).await;
 }

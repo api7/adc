@@ -71,7 +71,7 @@ pub fn managed_labels(selector: &HashMap<String, String>) -> HashMap<String, Str
 }
 
 pub fn build_backend(args: &BackendArgs) -> Result<Box<dyn Backend>, ControllerError> {
-    let label_selector = label_selector(args)?;
+    label_selector(args)?;
     let token = args
         .token
         .as_deref()
@@ -79,7 +79,9 @@ pub fn build_backend(args: &BackendArgs) -> Result<Box<dyn Backend>, ControllerE
     let servers: Vec<String> = args.server.split(',').map(str::to_string).collect();
     let tokens: Vec<String> = token.split(',').map(str::to_string).collect();
     let tls = tls_config(args);
-    let filter = ResourceFilter { include: Default::default(), exclude: Default::default(), label_selector };
+    // The gateway dump stays unfiltered so `run_pass` can tell which ids belong
+    // to resources outside the selector. It applies the selector itself.
+    let filter = ResourceFilter::default();
     let http = || {
         HttpClient::new(HttpClientConfig {
             server: servers[0].clone(),

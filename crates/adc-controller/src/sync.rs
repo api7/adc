@@ -28,6 +28,20 @@ pub enum Outcome {
     Rejected { message: String, quarantine: Quarantine },
 }
 
+/// Marks a quarantine entry as a collision with a resource the selector
+/// does not cover, so it is re-evaluated on every round.
+const FOREIGN_PREFIX: &str = "id is used by a resource outside the label selector";
+
+/// Keys of everything on the gateway that the selector hides.
+fn foreign_keys(all: &Configuration, visible: &Configuration) -> HashSet<ResourceKey> {
+    let keys = |config: &Configuration| -> HashSet<ResourceKey> {
+        let empty = FlatConfiguration::from(Configuration::default());
+        DifferV4::diff(&FlatConfiguration::from(config.clone()), &empty, None).iter().map(key_of).collect()
+    };
+    let visible = keys(visible);
+    keys(all).into_iter().filter(|key| !visible.contains(key)).collect()
+}
+
 fn key_of(event: &Event) -> ResourceKey {
     ResourceKey { resource_type: event.resource_type, id: event.resource_id.clone() }
 }
@@ -48,14 +62,23 @@ pub async fn run_pass(
     let mut pushed_any = false;
 
     for _ in 0..MAX_ROUNDS {
-        let mut remote = match backend.dump().await {
+        let remote = match backend.dump().await {
             Ok(remote) => remote,
             Err(error) => return Ok(Outcome::Rejected { message: error.to_string(), quarantine }),
         };
-        filter_configuration_by_labels(&mut remote, selector);
-        let remote = FlatConfiguration::from(remote);
+        let mut visible = remote.clone();
+        filter_configuration_by_labels(&mut visible, selector);
+        let foreign = foreign_keys(&remote, &visible);
+        let remote = FlatConfiguration::from(visible);
         let events = DifferV4::diff(&local, &remote, Some(&default_value));
+        quarantine.remove_with_prefix(FOREIGN_PREFIX);
         quarantine.release_changed(&desired_hashes(&events));
+        for event in events.iter().filter(|e| e.event_type() == EventType::Create) {
+            let key = key_of(event);
+            if let (true, Some(hash)) = (foreign.contains(&key), content_hash(event)) {
+                quarantine.insert(key, hash, format!("{FOREIGN_PREFIX}: {}", event.resource_id));
+            }
+        }
 
         let filtered = match dry_run(backend, &events, &mut quarantine).await? {
             Ok(filtered) => filtered,
@@ -185,6 +208,45 @@ mod tests {
         assert!(matches!(outcome, Outcome::Synced { .. }), "{outcome:?}");
         let pushed = backend.pushed.lock().unwrap();
         assert!(pushed[0].iter().all(|e| e.event_type() != EventType::Delete), "{pushed:?}");
+    }
+
+    fn shared_id_yaml(name: &str, labels: &str) -> String {
+        format!(
+            "services:\n  - name: {name}\n    id: shared\n{labels}    upstream:\n      nodes:\n        - host: h\n          port: 80\n          weight: 1\n"
+        )
+    }
+
+    #[tokio::test]
+    async fn a_create_that_would_overwrite_a_foreign_resource_is_held_back() {
+        let backend = Scripted::new();
+        *backend.remote.lock().unwrap() = config(&shared_id_yaml("theirs", ""));
+        let selector = HashMap::from([("owner".to_string(), "adc".to_string())]);
+        let ours = config(&shared_id_yaml("ours", "    labels:\n      owner: adc\n"));
+        let outcome = run_pass(&backend, BackendKind::Apisix, &ours, &selector, Quarantine::default()).await.unwrap();
+        let quarantine = match outcome {
+            Outcome::Skipped { quarantine } | Outcome::Synced { quarantine } => quarantine,
+            other => panic!("{other:?}"),
+        };
+        assert!(backend.pushed.lock().unwrap().is_empty(), "nothing may be pushed over a foreign id");
+        let (key, entry) = quarantine.entries().next().expect("the collision is reported");
+        assert_eq!(key.id, "shared");
+        assert!(entry.message.contains("outside the label selector"), "{}", entry.message);
+    }
+
+    #[tokio::test]
+    async fn a_foreign_collision_clears_once_the_foreign_resource_is_gone() {
+        let backend = Scripted::new();
+        *backend.remote.lock().unwrap() = config(&shared_id_yaml("theirs", ""));
+        let selector = HashMap::from([("owner".to_string(), "adc".to_string())]);
+        let ours = config(&shared_id_yaml("ours", "    labels:\n      owner: adc\n"));
+        let first = run_pass(&backend, BackendKind::Apisix, &ours, &selector, Quarantine::default()).await.unwrap();
+        let (Outcome::Skipped { quarantine } | Outcome::Synced { quarantine }) = first else { panic!() };
+
+        *backend.remote.lock().unwrap() = Configuration::default();
+        let second = run_pass(&backend, BackendKind::Apisix, &ours, &selector, quarantine).await.unwrap();
+        let Outcome::Synced { quarantine } = second else { panic!("{second:?}") };
+        assert!(quarantine.is_empty());
+        assert_eq!(backend.pushed.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

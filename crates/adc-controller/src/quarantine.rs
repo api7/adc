@@ -37,6 +37,11 @@ impl Quarantine {
         self.entries.iter()
     }
 
+    /// Drops every entry whose message starts with `prefix`.
+    pub fn remove_with_prefix(&mut self, prefix: &str) {
+        self.entries.retain(|_, entry| !entry.message.starts_with(prefix));
+    }
+
     /// Keeps only entries whose resource still has the same content.
     pub fn release_changed(&mut self, desired: &HashMap<ResourceKey, String>) {
         self.entries.retain(|key, entry| desired.get(key) == Some(&entry.content_hash));
