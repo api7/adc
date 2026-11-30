@@ -8,6 +8,7 @@ pub mod error;
 pub mod labels;
 pub mod merge;
 pub mod quarantine;
+pub mod status;
 pub mod sync;
 #[cfg(test)]
 pub(crate) mod testing;

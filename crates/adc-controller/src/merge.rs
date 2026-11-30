@@ -71,6 +71,8 @@ pub struct MergeResult {
     pub rejected: Vec<Rejection>,
     /// Units dropped because an earlier CR already owns one of their keys.
     pub conflicts: Vec<Rejection>,
+    /// The CR that owns each key in `merged`.
+    pub owners: HashMap<ResourceKey, CrRef>,
 }
 
 pub fn parse(spec: &ADCConfigSpec, labels: &HashMap<String, String>) -> Result<Configuration, ParseError> {
@@ -172,6 +174,7 @@ pub fn merge(mut inputs: Vec<(CrRef, Result<Configuration, ParseError>)>) -> Mer
             push(&mut result.merged, item);
         }
     }
+    result.owners = owners;
     result
 }
 
@@ -285,6 +288,15 @@ mod tests {
         assert!(matches!(&result.conflicts[0].reason, RejectReason::Conflict { with, .. } if with.name == "a"));
         let names: Vec<_> = result.merged.services.unwrap().into_iter().map(|s| s.name).collect();
         assert_eq!(names, vec!["x", "y"]);
+    }
+
+    #[test]
+    fn owners_record_the_first_cr_per_key() {
+        let a = (cr("ns", "a", Some(1)), parsed(&svc("x")));
+        let b = (cr("ns", "b", Some(2)), parsed(&svc("x")));
+        let result = merge(vec![b, a]);
+        let key = ResourceKey { resource_type: ResourceType::Service, id: generate_id("x") };
+        assert_eq!(result.owners[&key].name, "a");
     }
 
     #[test]
