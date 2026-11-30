@@ -22,12 +22,13 @@ Install a pinned ADC release on the runner, or run the published image. The imag
 
 The image entrypoint is the `adc` binary, so pass the subcommand directly. ADC writes `diff.yaml` into the current working directory, so mount the repository and set the container workdir to that mount.
 
-The image runs as uid `65532` by default. Either make the mounted directory writable by that uid so ADC can create `diff.yaml` (for example, `chmod a+w .` on a GitHub Actions checkout), or run the container as the host user with `--user "$(id -u):$(id -g)"`:
+The image runs as uid `65532` by default, which usually cannot write to a mounted checkout. Run the container as the host user with `--user "$(id -u):$(id -g)"` so that ADC can create `diff.yaml` and the file keeps your ownership. Do not make the checkout world-writable: on a shared runner another local user could replace the configuration files before `sync` reads them.
 
 ```bash
 ADC_IMAGE=api7/adc:0.32.0
 
 docker run --rm \
+  --user "$(id -u):$(id -g)" \
   -v "${PWD}:/work" \
   -w /work \
   -e ADC_BACKEND \
@@ -211,7 +212,7 @@ Gateway configuration should be rolled back from the same version-controlled sou
 2. Run `lint` and `diff` against the target backend. Run `validate` when the backend supports it.
 3. Review the rollback plan for destructive changes.
 4. Run `sync` with the same ownership scope used for deployment.
-5. Confirm that `diff.yaml` is empty and repeat the application smoke tests.
+5. Confirm that `diff.yaml` is empty, or contains only the normalization differences you already observed after a previous successful sync (see [Verify a Deployment](#verify-a-deployment)). Investigate any other difference as a failed operation or real drift. Then repeat the application smoke tests.
 
 Keep exported backups when you adopt existing resources or when your operational policy requires an independent recovery artifact:
 
