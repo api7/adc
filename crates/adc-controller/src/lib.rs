@@ -5,6 +5,8 @@ pub mod args;
 pub mod backend;
 pub mod crd;
 pub mod error;
+pub mod labels;
+pub mod merge;
 
 pub use args::{ControllerCommand, RunArgs};
 pub use error::ControllerError;
