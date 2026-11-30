@@ -8,6 +8,9 @@ pub mod error;
 pub mod labels;
 pub mod merge;
 pub mod quarantine;
+pub mod sync;
+#[cfg(test)]
+pub(crate) mod testing;
 
 pub use args::{ControllerCommand, RunArgs};
 pub use error::ControllerError;
