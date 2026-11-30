@@ -11,7 +11,7 @@ use crate::error::ControllerError;
 #[derive(Subcommand, Debug)]
 pub enum ControllerCommand {
     /// run the controller
-    Run(RunArgs),
+    Run(Box<RunArgs>),
     /// print the ADCConfig CRD as YAML, for development and debugging
     Crd,
 }
