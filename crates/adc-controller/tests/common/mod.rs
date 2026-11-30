@@ -1,0 +1,97 @@
+//! Helpers shared by the gateway e2e tests. The tests expect a gateway
+//! already listening, see each test file for how to start one.
+
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use adc_controller::args::{BackendArgs, BackendKind};
+use adc_controller::backend::build_backend;
+use adc_controller::crd::ADCConfigSpec;
+use adc_controller::merge;
+use adc_controller::quarantine::Quarantine;
+use adc_controller::sync::{Outcome, run_pass};
+use adc_sdk::Backend;
+use adc_sdk::resources::Configuration;
+
+pub const TOKEN: &str = "edd1c9f034335f136f87ad84b625c8f1";
+pub const SELECTOR: (&str, &str) = ("e2e", "adc-controller");
+
+pub fn backend(kind: BackendKind, server: &str) -> Box<dyn Backend> {
+    build_backend(&BackendArgs {
+        backend: kind,
+        server: server.into(),
+        token: Some(TOKEN.into()),
+        gateway_group: "default".into(),
+        label_selector: vec![format!("{}={}", SELECTOR.0, SELECTOR.1)],
+        timeout: Duration::from_secs(10),
+        request_concurrent: 10,
+        ca_cert_pem: None,
+        tls_client_cert_pem: None,
+        tls_client_key_pem: None,
+        tls_skip_verify: false,
+    })
+    .unwrap()
+}
+
+pub fn desired(yaml: &str) -> Configuration {
+    let labels = HashMap::from([(SELECTOR.0.to_string(), SELECTOR.1.to_string())]);
+    merge::parse(&ADCConfigSpec { config: Some(yaml.into()), config_object: None }, &labels).unwrap()
+}
+
+/// A service with one node, optionally carrying a plugin the gateway rejects
+/// (`limit-count` without its required fields) and routes.
+pub fn service(name: &str, bad_plugin: bool, routes: &[&str]) -> String {
+    let mut out = format!(
+        "  - name: {name}\n    upstream:\n      nodes:\n        - host: 127.0.0.1\n          port: 80\n          weight: 1\n"
+    );
+    if bad_plugin {
+        out.push_str("    plugins:\n      limit-count: {}\n");
+    }
+    if !routes.is_empty() {
+        out.push_str("    routes:\n");
+        for route in routes {
+            out.push_str(&format!("      - name: {route}\n        uris: [/{route}]\n"));
+        }
+    }
+    out
+}
+
+pub fn services(parts: &[String]) -> String {
+    format!("services:\n{}", parts.concat())
+}
+
+/// Removes everything the controller manages.
+pub async fn reset(backend: &dyn Backend, kind: BackendKind) {
+    run_pass(backend, kind, &Configuration::default(), Quarantine::default()).await.unwrap();
+}
+
+pub async fn pass(backend: &dyn Backend, kind: BackendKind, yaml: &str, q: Quarantine) -> Outcome {
+    run_pass(backend, kind, &desired(yaml), q).await.unwrap()
+}
+
+pub async fn service_names(backend: &dyn Backend) -> Vec<String> {
+    let mut names: Vec<String> = backend.dump().await.unwrap().services.unwrap_or_default().into_iter().map(|s| s.name).collect();
+    names.sort();
+    names
+}
+
+pub async fn route_names(backend: &dyn Backend) -> Vec<String> {
+    let mut names = Vec::new();
+    for service in backend.dump().await.unwrap().services.unwrap_or_default() {
+        if let Some(adc_sdk::resources::ServiceRoutes::Http { routes }) = service.routes {
+            names.extend(routes.into_iter().map(|r| r.name));
+        }
+    }
+    names.sort();
+    names
+}
+
+/// The quarantine left behind by a pass that did not fail outright.
+pub fn quarantine_of(outcome: Outcome) -> Quarantine {
+    match outcome {
+        Outcome::Synced { quarantine } | Outcome::Skipped { quarantine } => quarantine,
+        Outcome::Rejected { message } => panic!("the pass was rejected: {message}"),
+    }
+}

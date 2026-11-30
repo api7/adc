@@ -1,0 +1,59 @@
+//! Quarantine behavior against a real apisix-standalone 3.17.0 or newer.
+//!
+//! Start a gateway and run serially:
+//!   BACKEND_APISIX_IMAGE=3.17.0-debian docker compose -f e2e/apisix-standalone/docker-compose.yaml up -d apisix_1
+//!   cargo test -p adc-controller --test e2e_standalone -- --ignored --test-threads=1
+
+use adc_controller::args::BackendKind;
+use adc_controller::quarantine::Quarantine;
+use adc_controller::sync::Outcome;
+
+mod common;
+use common::*;
+
+const KIND: BackendKind = BackendKind::ApisixStandalone;
+const SERVER: &str = "http://127.0.0.1:19180";
+
+#[tokio::test]
+#[ignore]
+async fn validate_isolates_a_bad_plugin_and_pushes_the_rest() {
+    let backend = backend(KIND, SERVER);
+    reset(backend.as_ref(), KIND).await;
+
+    let yaml = services(&[service("good", false, &[]), service("bad", true, &[])]);
+    let Outcome::Synced { quarantine } = pass(backend.as_ref(), KIND, &yaml, Quarantine::default()).await else {
+        panic!("expected a synced outcome");
+    };
+    assert_eq!(quarantine.entries().count(), 1);
+    assert_eq!(service_names(backend.as_ref()).await, vec!["good"]);
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_quarantined_update_keeps_the_old_version_and_removal_deletes_it() {
+    let backend = backend(KIND, SERVER);
+    reset(backend.as_ref(), KIND).await;
+
+    pass(backend.as_ref(), KIND, &services(&[service("svc", false, &[])]), Quarantine::default()).await;
+    assert_eq!(service_names(backend.as_ref()).await, vec!["svc"]);
+
+    let quarantine = quarantine_of(pass(backend.as_ref(), KIND, &services(&[service("svc", true, &[])]), Quarantine::default()).await);
+    assert_eq!(quarantine.entries().count(), 1);
+    let kept = backend.dump().await.unwrap().services.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].plugins.as_ref().is_none_or(|p| !p.contains_key("limit-count")), "the old version must stay");
+
+    pass(backend.as_ref(), KIND, "services: []\n", quarantine).await;
+    assert!(service_names(backend.as_ref()).await.is_empty(), "removing the resource must delete the old version");
+}
+
+#[tokio::test]
+#[ignore]
+async fn an_unchanged_configuration_is_skipped() {
+    let backend = backend(KIND, SERVER);
+    reset(backend.as_ref(), KIND).await;
+    let yaml = services(&[service("same", false, &[])]);
+    pass(backend.as_ref(), KIND, &yaml, Quarantine::default()).await;
+    let again = pass(backend.as_ref(), KIND, &yaml, Quarantine::default()).await;
+    assert!(matches!(again, Outcome::Skipped { .. }), "{again:?}");
+}
