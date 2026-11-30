@@ -38,7 +38,7 @@ pub struct BackendArgs {
     pub server: String,
 
     /// token for the backend (comma separated for apisix-standalone)
-    #[arg(long, env = "ADC_TOKEN")]
+    #[arg(long, env = "ADC_TOKEN", hide_env_values = true)]
     pub token: Option<String>,
 
     /// gateway group to operate on (api7ee only)

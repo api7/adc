@@ -9,6 +9,7 @@ pub mod labels;
 pub mod leader;
 pub mod merge;
 pub mod quarantine;
+pub mod reconcile;
 pub mod status;
 pub mod sync;
 #[cfg(test)]
@@ -23,6 +24,6 @@ pub async fn run_command(command: ControllerCommand) -> Result<(), ControllerErr
             print!("{}", args::print_crd()?);
             Ok(())
         }
-        ControllerCommand::Run(_) => Err(ControllerError::msg("controller run is not implemented yet")),
+        ControllerCommand::Run(args) => reconcile::run(*args).await,
     }
 }

@@ -135,6 +135,7 @@ dependencies = [
  "adc-sdk",
  "async-trait",
  "clap",
+ "futures",
  "humantime",
  "k8s-openapi",
  "kube",

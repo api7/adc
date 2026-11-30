@@ -47,6 +47,10 @@ impl Fence {
         let _ = self.0.wait_for(|leader| *leader).await;
     }
 
+    pub async fn wait_for_loss(&mut self) {
+        let _ = self.0.wait_for(|leader| !*leader).await;
+    }
+
     /// Resolves when the leadership state flips.
     pub async fn changed(&mut self) {
         let _ = self.0.changed().await;
@@ -118,6 +122,18 @@ mod tests {
         assert!(fence.check().is_ok());
         tx.send(false).unwrap();
         assert!(fence.check().is_err());
+    }
+
+    #[tokio::test]
+    async fn fence_wait_for_loss_returns_when_leadership_is_lost() {
+        let (tx, rx) = watch::channel(true);
+        let mut fence = Fence::from_receiver(rx);
+        let waiter = tokio::spawn(async move {
+            fence.wait_for_loss().await;
+        });
+        tokio::task::yield_now().await;
+        tx.send(false).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), waiter).await.unwrap().unwrap();
     }
 
     #[tokio::test]
