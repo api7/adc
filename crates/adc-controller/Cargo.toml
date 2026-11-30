@@ -28,3 +28,6 @@ sha1 = { workspace = true }
 humantime = "2"
 semver = { workspace = true }
 async-trait = { workspace = true }
+
+[dev-dependencies]
+tracing-subscriber = "0.3"
