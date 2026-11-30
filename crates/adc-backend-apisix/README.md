@@ -69,6 +69,10 @@ However, we believe this issue can be resolved when APISIX use cases are more st
 
 This resource is not supported at this time, they will be excluded by the dump and sync processes. It may be provided when we do have a need for it.
 
+### Consumer credentials are deleted together with their consumer
+
+When a sync deletes a consumer, APISIX removes the consumer's credentials with it. The backend drops the credential delete events whose consumer is deleted in the same sync instead of sending them, so they do not appear in the sync results. Credential deletes for consumers that are kept are still sent.
+
 ### The output of dump is not same which Apache APISIX
 
 ADC will do some normalization when exporting resources from APISIX, for example:
