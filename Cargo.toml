@@ -9,6 +9,7 @@ members = [
   "crates/adc-backend-apisix-standalone",
   "crates/adc-converter-openapi",
   "crates/adc-cli",
+  "crates/adc-controller",
 ]
 
 [workspace.package]

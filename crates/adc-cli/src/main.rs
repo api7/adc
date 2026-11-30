@@ -54,6 +54,9 @@ async fn main() {
         Command::Convert(args) => cmd_convert(args).await,
         Command::IngressSync => Err(CliError::msg("adc ingress-sync: deprecated")),
         Command::IngressServer(args) => server::run(args).await,
+        Command::Controller(command) => adc_controller::run_command(command)
+            .await
+            .map_err(|error| CliError::msg(error.to_string())),
     };
 
     match result {

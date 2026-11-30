@@ -45,6 +45,9 @@ pub enum Command {
     /// run the local ingress server
     #[command(hide = true, alias = "server")]
     IngressServer(IngressServerArgs),
+    /// run the ADCConfig controller (experimental)
+    #[command(hide = true, subcommand)]
+    Controller(adc_controller::ControllerCommand),
 }
 
 #[derive(Args, Debug)]
@@ -319,6 +322,21 @@ mod tests {
     fn ingress_server_still_works_under_its_own_name() {
         let cli = Cli::try_parse_from(["adc", "ingress-server"]).unwrap();
         assert!(matches!(cli.command, Command::IngressServer(_)));
+    }
+
+    #[test]
+    fn controller_crd_parses() {
+        let cli = Cli::try_parse_from(["adc", "controller", "crd"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Controller(adc_controller::ControllerCommand::Crd)
+        ));
+    }
+
+    #[test]
+    fn controller_is_hidden_from_help() {
+        let help = <Cli as clap::CommandFactory>::command().render_help().to_string();
+        assert!(!help.contains("controller"));
     }
 
     #[test]
