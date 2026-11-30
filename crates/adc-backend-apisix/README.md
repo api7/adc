@@ -13,28 +13,30 @@
 
 > Versions not listed below are untested.
 
-| Versions | Supported | Status      |
-| -------- | --------- | ----------- |
-| 3.2.x    | ✅         | Partial [1] |
-| 3.3.x    | ✅         | Partial [1] |
-| 3.4.x    | ✅         | Partial [1] |
-| 3.5.x    | ✅         | Partial [1] |
-| 3.6.x    | ✅         | Partial [1] |
-| 3.7.x    | ✅         | Partial [2] |
-| 3.8.x    | ✅         | Full        |
-| 3.9.x    | ✅         | Full        |
-| 3.10.x   | ✅         | Full        |
-| 3.11.x   | ✅         | Full        |
-| 3.12.x   | ✅         | Full        |
-| 3.13.x   | ✅         | Full        |
-| 3.14.x   | ✅         | Full        |
-| 3.15.x   | ✅         | Full        |
-| 3.16.x   | ✅         | Full        |
-| 3.17.x   | ✅         | Full        |
-| 3.18.x   | ✅         | Full        |
-| 3.19.x   | ✅         | Full        |
-| 3.20.x   | ✅         | Full        |
-| 3.21.x   | ✅         | Full        |
+| Versions | Supported     | Status      |
+| -------- | ------------- | ----------- |
+| 3.2.x    | ⚠️ Deprecated | Partial [1] |
+| 3.3.x    | ⚠️ Deprecated | Partial [1] |
+| 3.4.x    | ⚠️ Deprecated | Partial [1] |
+| 3.5.x    | ⚠️ Deprecated | Partial [1] |
+| 3.6.x    | ⚠️ Deprecated | Partial [1] |
+| 3.7.x    | ⚠️ Deprecated | Partial [2] |
+| 3.8.x    | ✅             | Full        |
+| 3.9.x    | ✅             | Full        |
+| 3.10.x   | ✅             | Full        |
+| 3.11.x   | ✅             | Full        |
+| 3.12.x   | ✅             | Full        |
+| 3.13.x   | ✅             | Full        |
+| 3.14.x   | ✅             | Full        |
+| 3.15.x   | ✅             | Full        |
+| 3.16.x   | ✅             | Full        |
+| 3.17.x   | ✅             | Full        |
+| 3.18.x   | ✅             | Full        |
+| 3.19.x   | ✅             | Full        |
+| 3.20.x   | ✅             | Full        |
+| 3.21.x   | ✅             | Full        |
+
+Versions marked as deprecated are no longer covered by the E2E tests and will be dropped from the supported range starting from ADC 0.33.0. See [the announcement](https://github.com/api7/adc/issues/676) for the support policy.
 
 1. The stream routes will be skipped during synchronization because they cannot be associated to the service on these versions.
 2. The `name` field is lost when the stream route is dumped and synchronized, because it is not defined in the APISIX schema.

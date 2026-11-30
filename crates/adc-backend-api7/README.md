@@ -9,14 +9,16 @@
 
 ## Supported Versions
 
-| Versions | Supported |
-| -------- | --------- |
-| 3.5.5    | ✅         |
-| 3.6.1    | ✅         |
-| 3.7.8    | ✅         |
-| 3.8.25   | ✅         |
-| 3.9.25   | ✅         |
-| 3.10.11  | ✅         |
+| Versions | Supported     |
+| -------- | ------------- |
+| 3.5.x    | ⚠️ Deprecated |
+| 3.6.x    | ⚠️ Deprecated |
+| 3.7.x    | ⚠️ Deprecated |
+| 3.8.25   | ✅            |
+| 3.9.25   | ✅            |
+| 3.10.11  | ✅            |
+
+Versions marked as deprecated are no longer covered by the E2E tests and will be dropped from the supported range starting from ADC 0.33.0. See [the announcement](https://github.com/api7/adc/issues/676) for the support policy.
 
 ## Running E2E tests locally
 
