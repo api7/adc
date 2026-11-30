@@ -5,7 +5,7 @@ use std::time::Duration;
 use clap::{Args, Subcommand, ValueEnum};
 use kube::CustomResourceExt;
 
-use crate::crd::ADCConfig;
+use crate::crd::{ADCBackend, ADCConfig};
 use crate::error::ControllerError;
 
 /// `adc controller` runs the controller, `adc controller crd` prints the CRD.
@@ -166,8 +166,11 @@ fn parse_positive(raw: &str) -> Result<Duration, String> {
 }
 
 /// The `ADCConfig` CRD rendered as YAML.
+/// Both CRDs as one multi document YAML stream.
 pub fn print_crd() -> Result<String, ControllerError> {
-    Ok(serde_yaml_ng::to_string(&ADCConfig::crd())?)
+    let config = serde_yaml_ng::to_string(&ADCConfig::crd())?;
+    let backend = serde_yaml_ng::to_string(&ADCBackend::crd())?;
+    Ok(format!("{config}---\n{backend}"))
 }
 
 #[cfg(test)]
@@ -213,6 +216,16 @@ mod tests {
             "x", "--lease-namespace", "ns", "--label-selector", "a=b", "--resync-interval", "0s",
         ]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn print_crd_emits_both_crds() {
+        let text = print_crd().unwrap();
+        let kinds: Vec<String> = text
+            .split("\n---\n")
+            .map(|doc| serde_yaml_ng::from_str::<serde_json::Value>(doc).unwrap()["spec"]["names"]["kind"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(kinds, ["ADCConfig", "ADCBackend"]);
     }
 
     #[test]
