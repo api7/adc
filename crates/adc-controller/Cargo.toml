@@ -14,6 +14,7 @@ adc-backend-api7 = { path = "../adc-backend-api7" }
 adc-backend-apisix-standalone = { path = "../adc-backend-apisix-standalone" }
 clap = { version = "4", features = ["derive", "env"] }
 kube = { workspace = true }
+kube-lease-manager = "0.13"
 k8s-openapi = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }

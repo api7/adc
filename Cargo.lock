@@ -138,6 +138,7 @@ dependencies = [
  "humantime",
  "k8s-openapi",
  "kube",
+ "kube-lease-manager",
  "schemars",
  "semver",
  "serde",
@@ -1948,6 +1949,20 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "kube-lease-manager"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54bb259d65010ef08bac41c36570f34ed7482c8b4488067807f6a8f6e5568cf0"
+dependencies = [
+ "k8s-openapi",
+ "kube",
+ "rand",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

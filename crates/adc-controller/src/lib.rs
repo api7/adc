@@ -6,6 +6,7 @@ pub mod backend;
 pub mod crd;
 pub mod error;
 pub mod labels;
+pub mod leader;
 pub mod merge;
 pub mod quarantine;
 pub mod status;
