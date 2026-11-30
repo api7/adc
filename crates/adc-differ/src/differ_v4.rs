@@ -499,9 +499,10 @@ fn set_key(v: &mut Value, key: &str, value: Value) {
     }
 }
 
-/// Event ordering table: deletions precede creates, SSL creates precede routes
-/// (SSL may be referenced by upstream mTLS and must exist first). Combos not
-/// listed here sort last.
+/// Event ordering table: deletions precede creates, children are deleted
+/// before their parents (routes before services, credentials before
+/// consumers), SSL creates precede routes (SSL may be referenced by upstream
+/// mTLS and must exist first). Combos not listed here sort last.
 fn order_priority(resource_type: ResourceType, event_type: EventType) -> u32 {
     use EventType::*;
     use ResourceType::*;
@@ -510,6 +511,7 @@ fn order_priority(resource_type: ResourceType, event_type: EventType) -> u32 {
         (StreamRoute, Delete) => 1,
         (Service, Delete) => 2,
         (Upstream, Delete) => 3,
+        (ConsumerCredential, Delete) => 4,
         (Consumer, Delete) => 5,
         (ConsumerGroup, Delete) => 6,
         (Ssl, Delete) => 7,
@@ -536,7 +538,6 @@ fn order_priority(resource_type: ResourceType, event_type: EventType) -> u32 {
         (PluginMetadata, Delete) => 27,
         (PluginMetadata, Create) => 28,
         (PluginMetadata, Update) => 29,
-        (ConsumerCredential, Delete) => 30,
         (ConsumerCredential, Create) => 31,
         (ConsumerCredential, Update) => 32,
 
