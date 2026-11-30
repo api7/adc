@@ -8,12 +8,38 @@ use kube::CustomResourceExt;
 use crate::crd::ADCConfig;
 use crate::error::ControllerError;
 
+/// `adc controller` runs the controller, `adc controller crd` prints the CRD.
+#[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+pub struct ControllerCommand {
+    #[command(subcommand)]
+    pub command: Option<ControllerSubcommand>,
+
+    #[command(flatten)]
+    pub run: RunArgs,
+}
+
 #[derive(Subcommand, Debug)]
-pub enum ControllerCommand {
-    /// run the controller
-    Run(Box<RunArgs>),
+pub enum ControllerSubcommand {
     /// print the ADCConfig CRD as YAML, for development and debugging
     Crd,
+}
+
+impl RunArgs {
+    /// The Lease namespace. It is not a required flag in clap, because
+    /// `adc controller crd` must work without it.
+    pub fn lease_namespace(&self) -> Result<&str, ControllerError> {
+        self.lease_namespace
+            .as_deref()
+            .ok_or_else(|| ControllerError::msg("--lease-namespace is required, set it or POD_NAMESPACE"))
+    }
+}
+
+impl ControllerCommand {
+    /// The arguments of a controller run, `None` when a subcommand was given.
+    pub fn run_args(&self) -> Option<&RunArgs> {
+        self.command.is_none().then_some(&self.run)
+    }
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,9 +123,9 @@ pub struct RunArgs {
     #[arg(long, default_value = "adc-controller")]
     pub lease_name: String,
 
-    /// namespace of the Lease
+    /// namespace of the Lease (required to run)
     #[arg(long, env = "POD_NAMESPACE")]
-    pub lease_namespace: String,
+    pub lease_namespace: Option<String>,
 
     /// how long a Lease stays valid without renewal
     #[arg(long, default_value = "15s", value_parser = parse_timeout)]
@@ -187,6 +213,14 @@ mod tests {
             "x", "--lease-namespace", "ns", "--label-selector", "a=b", "--resync-interval", "0s",
         ]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_run_without_a_lease_namespace_is_rejected_when_it_starts() {
+        let parsed = Wrapper::try_parse_from(["x", "--label-selector", "a=b"]).unwrap();
+        assert!(parsed.run.lease_namespace().is_err());
+        let parsed = Wrapper::try_parse_from(["x", "--label-selector", "a=b", "--lease-namespace", "ns"]).unwrap();
+        assert_eq!(parsed.run.lease_namespace().unwrap(), "ns");
     }
 
     #[test]

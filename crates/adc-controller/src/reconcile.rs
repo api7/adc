@@ -193,6 +193,7 @@ async fn shutdown_signal() {
 }
 
 pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
+    let lease_namespace = args.lease_namespace()?;
     let selector = backend::label_selector(&args.backend)?;
     let labels = backend::managed_labels(&selector);
     let gateway: Arc<dyn Backend> = Arc::from(backend::build_backend(&args.backend)?);
@@ -202,7 +203,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
         backend = ?args.backend.backend,
         server = %args.backend.server,
         selector = ?selector,
-        lease = %format!("{}/{}", args.lease_namespace, args.lease_name),
+        lease = %format!("{}/{}", lease_namespace, args.lease_name),
         lease_duration = ?args.lease_duration,
         renew_deadline = ?args.renew_deadline,
         debounce = ?args.debounce,
@@ -217,7 +218,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
     let identity = std::env::var("HOSTNAME").unwrap_or_else(|_| format!("adc-controller-{}", std::process::id()));
     let elector = leader::start(
         client.clone(),
-        &args.lease_namespace,
+        lease_namespace,
         &args.lease_name,
         identity.clone(),
         args.lease_duration,

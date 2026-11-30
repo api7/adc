@@ -23,7 +23,6 @@ fn controller_startup_errors_follow_the_log_format() {
     let output = Command::new(env!("CARGO_BIN_EXE_adc"))
         .args([
             "controller",
-            "run",
             "--log-format",
             "json",
             "--backend",

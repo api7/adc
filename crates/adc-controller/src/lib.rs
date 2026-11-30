@@ -15,15 +15,15 @@ pub mod sync;
 #[cfg(test)]
 pub(crate) mod testing;
 
-pub use args::{ControllerCommand, LogFormat, RunArgs};
+pub use args::{ControllerCommand, ControllerSubcommand, LogFormat, RunArgs};
 pub use error::ControllerError;
 
 pub async fn run_command(command: ControllerCommand) -> Result<(), ControllerError> {
-    match command {
-        ControllerCommand::Crd => {
+    match command.command {
+        Some(ControllerSubcommand::Crd) => {
             print!("{}", args::print_crd()?);
             Ok(())
         }
-        ControllerCommand::Run(args) => reconcile::run(*args).await,
+        None => reconcile::run(command.run).await,
     }
 }

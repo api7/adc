@@ -94,7 +94,7 @@ jobs:
 
       - name: Start the controller
         run: |
-          ./target/debug/adc controller run \
+          ./target/debug/adc controller \
             --backend apisix-standalone \
             --server http://127.0.0.1:19180 \
             --label-selector e2e=controller \
