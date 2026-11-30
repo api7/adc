@@ -95,6 +95,40 @@ pub fn invalid_for(events: &[Event], bad: &[&str]) -> BackendValidateResult {
     }
 }
 
+/// Collects what the controller logs while the guard is alive. Meant for
+/// single threaded test runtimes, where a task never leaves the thread.
+#[derive(Clone, Default)]
+pub struct LogBuffer(std::sync::Arc<Mutex<Vec<u8>>>);
+
+impl LogBuffer {
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub fn capture_logs() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
+    let buffer = LogBuffer::default();
+    let writer = buffer.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .without_time()
+        .finish();
+    (buffer, tracing::subscriber::set_default(subscriber))
+}
+
 pub fn config(yaml: &str) -> Configuration {
     merge::parse(
         &crate::crd::ADCConfigSpec { config: Some(yaml.into()), config_object: None },

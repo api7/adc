@@ -75,10 +75,23 @@ pub struct BackendArgs {
     pub tls_skip_verify: bool,
 }
 
+/// How `adc controller run` writes its log lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum LogFormat {
+    /// Human readable lines.
+    Text,
+    /// One JSON object per line.
+    Json,
+}
+
 #[derive(Args, Debug)]
 pub struct RunArgs {
     #[command(flatten)]
     pub backend: BackendArgs,
+
+    /// format of the log lines, the level is set with RUST_LOG (default info)
+    #[arg(long, env = "ADC_LOG_FORMAT", value_enum, default_value_t = LogFormat::Text)]
+    pub log_format: LogFormat,
 
     /// name of the Lease used for leader election
     #[arg(long, default_value = "adc-controller")]

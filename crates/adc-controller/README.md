@@ -131,6 +131,18 @@ Replicas share a Lease. All replicas keep the watch cache warm, only the leader 
 
 The fencing is best effort. The crate does not report a failed renewal, so a leader that can no longer reach the API server keeps believing it leads until its lease has expired and another replica has taken over, and both may push during that window. A graceful shutdown releases the lease.
 
+## Logging
+
+`adc controller run` logs like a server, independent of the CLI's `--verbose`. Lines go to stderr with a timestamp and the target. `--log-format json` (`ADC_LOG_FORMAT`) switches to one JSON object per line. The level comes from `RUST_LOG` and defaults to `info`, an invalid value falls back to `info`.
+
+| Level | What it shows |
+|---|---|
+| `info` | startup settings, leader election changes, one line per sync pass with its outcome, what is pushed to the gateway, status updates, retries, shutdown |
+| `warn` | ADCConfig resources that were not accepted, quarantined resources and why, gateway rejections, lease loss, failed status writes |
+| `debug` | why a pass started, the merge result, every diff and gateway answer per round |
+
+For example `RUST_LOG=warn,adc_controller=debug` raises only the controller. Resource ids and error messages are logged, the gateway token never is.
+
 ## Testing
 
 ```

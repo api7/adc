@@ -42,6 +42,12 @@ fn foreign_keys(all: &Configuration, visible: &Configuration) -> HashSet<Resourc
     keys(all).into_iter().filter(|key| !visible.contains(key)).collect()
 }
 
+/// Quarantines a resource and says so in the log.
+fn hold(quarantine: &mut Quarantine, key: ResourceKey, hash: String, message: String) {
+    tracing::warn!(resource_type = ?key.resource_type, id = %key.id, %message, "quarantined resource");
+    quarantine.insert(key, hash, message);
+}
+
 fn key_of(event: &Event) -> ResourceKey {
     ResourceKey { resource_type: event.resource_type, id: event.resource_id.clone() }
 }
@@ -61,7 +67,7 @@ pub async fn run_pass(
     let local = FlatConfiguration::from(desired.clone());
     let mut pushed_any = false;
 
-    for _ in 0..MAX_ROUNDS {
+    for round in 1..=MAX_ROUNDS {
         let remote = match backend.dump().await {
             Ok(remote) => remote,
             Err(error) => return Ok(Outcome::Rejected { message: error.to_string(), quarantine }),
@@ -71,12 +77,13 @@ pub async fn run_pass(
         let foreign = foreign_keys(&remote, &visible);
         let remote = FlatConfiguration::from(visible);
         let events = DifferV4::diff(&local, &remote, Some(&default_value));
+        tracing::debug!(round, events = events.len(), foreign = foreign.len(), "diffed the desired state against the gateway");
         quarantine.remove_with_prefix(FOREIGN_PREFIX);
         quarantine.release_changed(&desired_hashes(&events));
         for event in events.iter().filter(|e| e.event_type() == EventType::Create) {
             let key = key_of(event);
             if let (true, Some(hash)) = (foreign.contains(&key), content_hash(event)) {
-                quarantine.insert(key, hash, format!("{FOREIGN_PREFIX}: {}", event.resource_id));
+                hold(&mut quarantine, key, hash, format!("{FOREIGN_PREFIX}: {}", event.resource_id));
             }
         }
 
@@ -88,6 +95,7 @@ pub async fn run_pass(
             return Ok(if pushed_any { Outcome::Synced { quarantine } } else { Outcome::Skipped { quarantine } });
         }
 
+        tracing::info!(round, events = filtered.len(), "pushing events to the gateway");
         let opts = BackendSyncOptions { concurrent: None, exit_on_failure: Some(false) };
         let results = match backend.sync(filtered, opts).await {
             Ok(results) => results,
@@ -96,6 +104,7 @@ pub async fn run_pass(
         pushed_any = true;
 
         let failures: Vec<_> = results.iter().filter(|r| !r.success).collect();
+        tracing::debug!(round, results = results.len(), failed = failures.len(), "the gateway answered");
         if failures.is_empty() {
             return Ok(Outcome::Synced { quarantine });
         }
@@ -124,7 +133,7 @@ pub async fn run_pass(
                 continue;
             }
             if let Some(hash) = content_hash(event) {
-                quarantine.insert(key_of(event), hash, error.to_string());
+                hold(&mut quarantine, key_of(event), hash, error.to_string());
                 added = true;
             }
         }
@@ -166,7 +175,7 @@ async fn dry_run(
         for error in &result.errors {
             let Some(event) = &error.event else { return Ok(Err(format!("{message}: {}", error.error))) };
             if let Some(hash) = content_hash(event) {
-                quarantine.insert(key_of(event), hash, error.error.clone());
+                hold(quarantine, key_of(event), hash, error.error.clone());
                 added = true;
             }
         }
@@ -247,6 +256,17 @@ mod tests {
         let Outcome::Synced { quarantine } = second else { panic!("{second:?}") };
         assert!(quarantine.is_empty());
         assert_eq!(backend.pushed.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn quarantining_a_resource_is_logged_with_the_reason() {
+        let (logs, _guard) = capture_logs();
+        let backend = Scripted::new();
+        backend.on_validate(|events| Ok(invalid_for(events, &["bad"])));
+        run(&backend, BackendKind::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
+        let text = logs.text();
+        assert!(text.contains("quarantined resource") && text.contains("resource_type=Service"), "{text}");
+        assert!(text.contains("pushing events"), "{text}");
     }
 
     #[tokio::test]

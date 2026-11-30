@@ -87,6 +87,23 @@ pub async fn pass(
 ) -> Result<PassReport, BackendError> {
     let inputs = crs.iter().map(|cr| (cr_ref(cr), merge::parse(&cr.spec, &ctx.labels))).collect();
     let merged = merge::merge(inputs);
+    tracing::debug!(
+        adcconfigs = crs.len(),
+        accepted = merged.accepted.len(),
+        rejected = merged.rejected.len(),
+        conflicts = merged.conflicts.len(),
+        "merged the ADCConfig resources"
+    );
+    for rejection in merged.rejected.iter().chain(&merged.conflicts) {
+        let reason = match &rejection.reason {
+            merge::RejectReason::InvalidConfig(message) => message.clone(),
+            merge::RejectReason::Conflict { key, with } => format!(
+                "{:?} id {} is already owned by {}/{}",
+                key.resource_type, key.id, with.namespace, with.name
+            ),
+        };
+        tracing::warn!("ADCConfig {}/{} not accepted: {reason}", rejection.cr.namespace, rejection.cr.name);
+    }
 
     let mut held = Quarantine::default();
     for cr in &crs {
@@ -99,11 +116,13 @@ pub async fn pass(
 
     let mut pushed = false;
     let outcome = if status::should_skip_sync(&merged) {
+        tracing::info!("no ADCConfig was accepted, leaving the gateway untouched");
         None
     } else {
         let hash = digest(&merged.merged);
         let marker = (hash, fingerprint(&held));
         if !force && state.last_synced.as_ref() == Some(&marker) {
+            tracing::debug!("the merged configuration is unchanged, nothing to push");
             Some(Outcome::Synced { quarantine: held })
         } else {
             let outcome = run_pass(ctx.backend.as_ref(), ctx.kind, &merged.merged, &ctx.selector, held).await?;
@@ -112,6 +131,12 @@ pub async fn pass(
                 Outcome::Rejected { .. } => None,
             };
             pushed = matches!(outcome, Outcome::Synced { .. });
+            let (name, held) = match &outcome {
+                Outcome::Synced { quarantine } => ("synced", quarantine.entries().count()),
+                Outcome::Skipped { quarantine } => ("skipped", quarantine.entries().count()),
+                Outcome::Rejected { quarantine, .. } => ("rejected", quarantine.entries().count()),
+            };
+            tracing::info!(outcome = name, quarantined = held, forced = force, "sync pass finished");
             Some(outcome)
         }
     };
@@ -164,6 +189,18 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
     let labels = backend::managed_labels(&selector);
     let gateway: Arc<dyn Backend> = Arc::from(backend::build_backend(&args.backend)?);
     backend::check_version(gateway.as_ref(), args.backend.backend).await?;
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        backend = ?args.backend.backend,
+        server = %args.backend.server,
+        selector = ?selector,
+        lease = %format!("{}/{}", args.lease_namespace, args.lease_name),
+        lease_duration = ?args.lease_duration,
+        renew_deadline = ?args.renew_deadline,
+        debounce = ?args.debounce,
+        resync_interval = ?args.resync_interval,
+        "starting the ADC controller"
+    );
     let ctx = Ctx { backend: gateway, kind: args.backend.backend, selector, labels };
 
     let client = Client::try_default()
@@ -174,12 +211,13 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
         client.clone(),
         &args.lease_namespace,
         &args.lease_name,
-        identity,
+        identity.clone(),
         args.lease_duration,
         args.renew_deadline,
     )
     .await?;
     let mut fence = elector.fence.clone();
+    tracing::info!(identity = %identity, "joined the leader election, waiting for the lease");
 
     let (store, writer) = reflector::store::<ADCConfig>();
     let notify = Arc::new(Notify::new());
@@ -196,6 +234,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
         }
     });
     store.wait_until_ready().await.map_err(|error| ControllerError::msg(error.to_string()))?;
+    tracing::info!(adcconfigs = store.state().len(), "the ADCConfig cache is synced");
 
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
@@ -213,21 +252,30 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
             _ = fence.wait_for_leadership() => {}
             _ = &mut shutdown => break,
         }
+        let mut reason = "pending change";
         if !was_leader {
             was_leader = true;
             pending = true;
             force = true;
+            reason = "became the leader";
+            tracing::info!("acquired the lease, this replica is the leader");
         }
         if !pending {
             tokio::select! {
-                _ = notify.notified() => {}
-                _ = interval.tick() => force = true,
+                _ = notify.notified() => reason = "ADCConfig changed",
+                _ = interval.tick() => {
+                    force = true;
+                    reason = "periodic resync";
+                }
                 _ = async {
                     match retry_at {
                         Some(deadline) => tokio::time::sleep_until(deadline).await,
                         None => std::future::pending::<()>().await,
                     }
-                } => force = true,
+                } => {
+                    force = true;
+                    reason = "retry after a failure";
+                }
                 _ = fence.changed() => {
                     was_leader = false;
                     continue;
@@ -235,9 +283,11 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
                 _ = &mut shutdown => break,
             }
         }
+        tracing::debug!(reason, force, "starting a sync pass");
         pending = false;
         tokio::time::sleep(args.debounce).await;
         if !fence.is_leader() {
+            tracing::warn!("lost the lease, this replica is no longer the leader");
             was_leader = false;
             continue;
         }
@@ -248,7 +298,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
             _ = fence.wait_for_loss() => None,
         };
         let Some(result) = result else {
-            tracing::warn!("leadership lost during a pass, abandoning it");
+            tracing::warn!("lost the lease during a pass, abandoning it");
             was_leader = false;
             continue;
         };
@@ -256,6 +306,9 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
 
         let failed = match result {
             Ok(report) => {
+                if !report.statuses.is_empty() {
+                    tracing::info!(count = report.statuses.len(), "updating the status of ADCConfig resources");
+                }
                 for (cr, status) in &report.statuses {
                     if fence.check().is_err() {
                         break;
@@ -275,6 +328,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
             }
         };
         if failed {
+            tracing::warn!(retry_in = ?retry_delay, "the sync pass did not succeed, it will be retried");
             retry_at = Some(tokio::time::Instant::now() + retry_delay);
             retry_delay = backoff_next(retry_delay);
             force = true;
@@ -284,6 +338,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
         }
     }
 
+    tracing::info!("shutting down, releasing the lease");
     watcher_task.abort();
     // The lease manager releases the lease once every receiver is gone.
     let leader::Elector { fence: elector_fence, task } = elector;
@@ -324,6 +379,25 @@ mod tests {
 
     fn arcs(crs: &[ADCConfig]) -> Vec<Arc<ADCConfig>> {
         crs.iter().cloned().map(Arc::new).collect()
+    }
+
+    #[tokio::test]
+    async fn pass_logs_a_config_it_did_not_accept_and_the_outcome() {
+        let (logs, _guard) = capture_logs();
+        let (_backend, ctx) = setup(Scripted::new(), BackendKind::Apisix);
+        let crs = [make("good", 1, &service_yaml(&["a"])), make("broken", 2, "services: [")];
+        pass(&ctx, arcs(&crs), &mut PassState::default(), false).await.unwrap();
+        let text = logs.text();
+        assert!(text.contains("not accepted") && text.contains("ns/broken"), "{text}");
+        assert!(text.contains("sync pass finished") && text.contains("outcome=\"synced\""), "{text}");
+    }
+
+    #[tokio::test]
+    async fn pass_logs_why_nothing_was_pushed() {
+        let (logs, _guard) = capture_logs();
+        let (_backend, ctx) = setup(Scripted::new(), BackendKind::Apisix);
+        pass(&ctx, arcs(&[make("broken", 1, "services: [")]), &mut PassState::default(), false).await.unwrap();
+        assert!(logs.text().contains("no ADCConfig was accepted"), "{}", logs.text());
     }
 
     #[test]

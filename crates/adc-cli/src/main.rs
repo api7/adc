@@ -1,5 +1,6 @@
 mod cli;
 mod config;
+mod controller_logging;
 mod error;
 mod logging;
 mod pipeline;
@@ -35,9 +36,13 @@ async fn main() {
 
     // The global tracing subscriber can only be installed once, so pick
     // which logging setup to use before dispatching below.
-    let is_ingress_server = matches!(cli.command, Command::IngressServer(_));
+    let is_controller = matches!(cli.command, Command::Controller(adc_controller::ControllerCommand::Run(_)));
+    let is_daemon = matches!(cli.command, Command::IngressServer(_)) || is_controller;
     match &cli.command {
         Command::IngressServer(_) => server::logging::init(),
+        Command::Controller(adc_controller::ControllerCommand::Run(args)) => {
+            controller_logging::init(args.log_format)
+        }
         _ => {
             logging::init(cli.verbose);
             progress::set_verbose(cli.verbose);
@@ -60,9 +65,9 @@ async fn main() {
     };
 
     match result {
-        // The ingress-server daemon has its own "Stopping..." log line on
-        // shutdown — skip the one-shot-command "All is well" line here.
-        Ok(()) if is_ingress_server => {}
+        // The daemons log their own shutdown, skip the one-shot-command
+        // "All is well" line for them.
+        Ok(()) if is_daemon => {}
         Ok(()) => progress::finish_ok(),
         Err(CliError::AlreadyReported) => std::process::exit(1),
         Err(err) => {

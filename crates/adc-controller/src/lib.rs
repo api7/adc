@@ -15,7 +15,7 @@ pub mod sync;
 #[cfg(test)]
 pub(crate) mod testing;
 
-pub use args::{ControllerCommand, RunArgs};
+pub use args::{ControllerCommand, LogFormat, RunArgs};
 pub use error::ControllerError;
 
 pub async fn run_command(command: ControllerCommand) -> Result<(), ControllerError> {
