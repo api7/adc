@@ -10,13 +10,23 @@ use async_trait::async_trait;
 use crate::args::parse_timeout;
 use crate::crd::{ADCBackendSpec, BackendType, SecretValue};
 
-pub use crate::backend::managed_labels;
+/// The key that marks resources as managed by ADC. It is always stamped and
+/// never part of the selector.
+pub const MANAGED_BY_KEY: &str = "managed-by";
 
 /// The label that bounds what the controller may delete for one backend.
 pub const BACKEND_LABEL_KEY: &str = "adc-backend";
 
 /// The longest label value the gateways accept.
 const MAX_LABEL_VALUE: usize = 256;
+
+/// The labels written onto every merged resource: the selector plus the
+/// marker the other ADC commands put on what they manage.
+pub fn managed_labels(selector: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut labels = selector.clone();
+    labels.insert(MANAGED_BY_KEY.to_string(), "adc".to_string());
+    labels
+}
 
 /// Why an `ADCBackend` cannot be used. `reason` is a `Ready` condition reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,6 +284,15 @@ mod tests {
         async fn get(&self, _: &str, _: &str) -> Result<Option<SecretData>, String> {
             panic!("an inline value must not read a Secret");
         }
+    }
+
+    #[test]
+    fn managed_labels_adds_the_marker_without_touching_the_selector() {
+        let selector = HashMap::from([("a".to_string(), "b".to_string())]);
+        let labels = managed_labels(&selector);
+        assert_eq!(labels.get("a").map(String::as_str), Some("b"));
+        assert_eq!(labels.get("managed-by").map(String::as_str), Some("adc"));
+        assert!(!selector.contains_key("managed-by"));
     }
 
     #[test]

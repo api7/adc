@@ -3,7 +3,6 @@
 
 pub mod args;
 pub mod backends;
-pub mod backend;
 pub mod crd;
 pub mod error;
 pub mod groups;

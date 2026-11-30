@@ -4,11 +4,9 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::time::Duration;
 
-use adc_controller::args::{BackendArgs, BackendKind};
-use adc_controller::backend::{build_backend, managed_labels};
-use adc_controller::crd::ADCConfigSpec;
+use adc_controller::backends::{Resolved, build, derived_selector, managed_labels};
+use adc_controller::crd::{ADCBackendSpec, ADCConfigSpec, BackendType};
 use adc_controller::merge;
 use adc_controller::quarantine::Quarantine;
 use adc_controller::sync::{Outcome, run_pass};
@@ -16,32 +14,43 @@ use adc_sdk::Backend;
 use adc_sdk::resources::Configuration;
 
 pub const TOKEN: &str = "edd1c9f034335f136f87ad84b625c8f1";
-pub const SELECTOR: (&str, &str) = ("e2e", "adc-controller");
 
-pub fn backend(kind: BackendKind, server: &str) -> Box<dyn Backend> {
-    build_backend(&BackendArgs {
-        backend: kind,
-        server: server.into(),
-        token: Some(TOKEN.into()),
-        gateway_group: "default".into(),
-        label_selector: vec![format!("{}={}", SELECTOR.0, SELECTOR.1)],
-        timeout: Duration::from_secs(10),
-        request_concurrent: 10,
-        ca_cert_pem: None,
-        tls_client_cert_pem: None,
-        tls_client_key_pem: None,
-        tls_skip_verify: false,
-    })
-    .unwrap()
+pub fn backend(kind: BackendType, server: &str) -> Box<dyn Backend> {
+    let backend_type = match kind {
+        BackendType::Apisix => "apisix",
+        BackendType::Api7ee => "api7ee",
+        BackendType::ApisixStandalone => "apisix-standalone",
+    };
+    let group = if kind == BackendType::Api7ee { "gatewayGroup: default\n" } else { "" };
+    let spec: ADCBackendSpec = serde_yaml_ng::from_str(&format!(
+        "type: {backend_type}\nservers: [{server}]\n{group}token: {{value: {TOKEN}}}\n"
+    ))
+    .unwrap();
+    let resolved = Resolved { token: TOKEN.into(), ..Default::default() };
+    build(&spec, "e2e", "gateway", &resolved).unwrap_or_else(|problem| panic!("{}", problem.message))
+}
+
+/// The selector of the `ADCBackend` named `name` in the `e2e` namespace.
+pub fn selector_of(name: &str) -> HashMap<String, String> {
+    derived_selector("e2e", name).unwrap()
 }
 
 pub fn selector() -> HashMap<String, String> {
-    HashMap::from([(SELECTOR.0.to_string(), SELECTOR.1.to_string())])
+    selector_of("gateway")
+}
+
+fn desired_for(name: &str, yaml: &str) -> Configuration {
+    let labels = managed_labels(&selector_of(name));
+    merge::parse(&ADCConfigSpec { config: Some(yaml.into()), config_object: None, backend_ref: None }, &labels).unwrap()
 }
 
 pub fn desired(yaml: &str) -> Configuration {
-    let labels = managed_labels(&selector());
-    merge::parse(&ADCConfigSpec { config: Some(yaml.into()), config_object: None, backend_ref: None }, &labels).unwrap()
+    desired_for("gateway", yaml)
+}
+
+/// A pass as the `ADCBackend` named `name` would run it.
+pub async fn pass_for(backend: &dyn Backend, kind: BackendType, name: &str, yaml: &str) -> Outcome {
+    run_pass(backend, kind, &desired_for(name, yaml), &selector_of(name), Quarantine::default()).await.unwrap()
 }
 
 /// A service with one node, optionally carrying a plugin the gateway rejects
@@ -67,11 +76,11 @@ pub fn services(parts: &[String]) -> String {
 }
 
 /// Removes everything the controller manages.
-pub async fn reset(backend: &dyn Backend, kind: BackendKind) {
+pub async fn reset(backend: &dyn Backend, kind: BackendType) {
     run_pass(backend, kind, &Configuration::default(), &selector(), Quarantine::default()).await.unwrap();
 }
 
-pub async fn pass(backend: &dyn Backend, kind: BackendKind, yaml: &str, q: Quarantine) -> Outcome {
+pub async fn pass(backend: &dyn Backend, kind: BackendType, yaml: &str, q: Quarantine) -> Outcome {
     run_pass(backend, kind, &desired(yaml), &selector(), q).await.unwrap()
 }
 
@@ -101,14 +110,14 @@ pub fn quarantine_of(outcome: Outcome) -> Quarantine {
 }
 
 /// Writes a resource without any selector label, like another tool would.
-pub async fn push_foreign(backend: &dyn Backend, kind: BackendKind, yaml: &str) {
+pub async fn push_foreign(backend: &dyn Backend, kind: BackendType, yaml: &str) {
     let spec = ADCConfigSpec { config: Some(yaml.into()), config_object: None, backend_ref: None };
     let config = merge::parse(&spec, &HashMap::new()).unwrap();
     run_pass(backend, kind, &config, &HashMap::new(), Quarantine::default()).await.unwrap();
 }
 
 /// Removes everything on the gateway, labeled or not.
-pub async fn wipe(backend: &dyn Backend, kind: BackendKind) {
+pub async fn wipe(backend: &dyn Backend, kind: BackendType) {
     run_pass(backend, kind, &Configuration::default(), &HashMap::new(), Quarantine::default()).await.unwrap();
 }
 

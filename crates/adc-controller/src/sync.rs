@@ -8,7 +8,7 @@ use adc_differ::DifferV4;
 use adc_sdk::resources::{Configuration, FlatConfiguration};
 use adc_sdk::{Backend, BackendError, BackendSyncOptions, Event, EventType};
 
-use crate::args::BackendKind;
+use crate::crd::BackendType;
 use crate::merge::ResourceKey;
 use crate::quarantine::{Quarantine, content_hash, filter_events};
 
@@ -58,7 +58,7 @@ fn desired_hashes(events: &[Event]) -> HashMap<ResourceKey, String> {
 
 pub async fn run_pass(
     backend: &dyn Backend,
-    kind: BackendKind,
+    kind: BackendType,
     desired: &Configuration,
     selector: &HashMap<String, String>,
     mut quarantine: Quarantine,
@@ -113,7 +113,7 @@ pub async fn run_pass(
             .filter_map(|f| f.error.as_ref().map(ToString::to_string))
             .collect::<Vec<_>>()
             .join("; ");
-        let unattributable = kind == BackendKind::ApisixStandalone
+        let unattributable = kind == BackendType::ApisixStandalone
             || failures.iter().any(|f| f.event.as_ref().is_none_or(|e| e.event_type() == EventType::Delete));
         if unattributable {
             return Ok(Outcome::Rejected { message, quarantine });
@@ -192,7 +192,7 @@ mod tests {
     use adc_sdk::{BackendError, EventType, ResourceType};
 
     use super::*;
-    use crate::args::BackendKind;
+    use crate::crd::BackendType;
     use crate::merge::ResourceKey;
     use crate::testing::*;
 
@@ -202,7 +202,7 @@ mod tests {
         ResourceKey { resource_type: e.resource_type, id: e.resource_id.clone() }
     }
 
-    async fn run(backend: &Scripted, kind: BackendKind, yaml: &str, q: Quarantine) -> Outcome {
+    async fn run(backend: &Scripted, kind: BackendType, yaml: &str, q: Quarantine) -> Outcome {
         run_pass(backend, kind, &config(yaml), &HashMap::new(), q).await.unwrap()
     }
 
@@ -211,7 +211,7 @@ mod tests {
         let backend = Scripted::new();
         *backend.remote.lock().unwrap() = config(&service_yaml(&["foreign"]));
         let selector = HashMap::from([("owner".to_string(), "adc".to_string())]);
-        let outcome = run_pass(&backend, BackendKind::Apisix, &config(&service_yaml(&["ours"])), &selector, Quarantine::default())
+        let outcome = run_pass(&backend, BackendType::Apisix, &config(&service_yaml(&["ours"])), &selector, Quarantine::default())
             .await
             .unwrap();
         assert!(matches!(outcome, Outcome::Synced { .. }), "{outcome:?}");
@@ -231,7 +231,7 @@ mod tests {
         *backend.remote.lock().unwrap() = config(&shared_id_yaml("theirs", ""));
         let selector = HashMap::from([("owner".to_string(), "adc".to_string())]);
         let ours = config(&shared_id_yaml("ours", "    labels:\n      owner: adc\n"));
-        let outcome = run_pass(&backend, BackendKind::Apisix, &ours, &selector, Quarantine::default()).await.unwrap();
+        let outcome = run_pass(&backend, BackendType::Apisix, &ours, &selector, Quarantine::default()).await.unwrap();
         let quarantine = match outcome {
             Outcome::Skipped { quarantine } | Outcome::Synced { quarantine } => quarantine,
             other => panic!("{other:?}"),
@@ -248,11 +248,11 @@ mod tests {
         *backend.remote.lock().unwrap() = config(&shared_id_yaml("theirs", ""));
         let selector = HashMap::from([("owner".to_string(), "adc".to_string())]);
         let ours = config(&shared_id_yaml("ours", "    labels:\n      owner: adc\n"));
-        let first = run_pass(&backend, BackendKind::Apisix, &ours, &selector, Quarantine::default()).await.unwrap();
+        let first = run_pass(&backend, BackendType::Apisix, &ours, &selector, Quarantine::default()).await.unwrap();
         let (Outcome::Skipped { quarantine } | Outcome::Synced { quarantine }) = first else { panic!() };
 
         *backend.remote.lock().unwrap() = Configuration::default();
-        let second = run_pass(&backend, BackendKind::Apisix, &ours, &selector, quarantine).await.unwrap();
+        let second = run_pass(&backend, BackendType::Apisix, &ours, &selector, quarantine).await.unwrap();
         let Outcome::Synced { quarantine } = second else { panic!("{second:?}") };
         assert!(quarantine.is_empty());
         assert_eq!(backend.pushed.lock().unwrap().len(), 1);
@@ -263,7 +263,7 @@ mod tests {
         let (logs, _guard) = capture_logs();
         let backend = Scripted::new();
         backend.on_validate(|events| Ok(invalid_for(events, &["bad"])));
-        run(&backend, BackendKind::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
+        run(&backend, BackendType::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
         let text = logs.text();
         assert!(text.contains("quarantined resource") && text.contains("resource_type=Service"), "{text}");
         assert!(text.contains("pushing events"), "{text}");
@@ -274,7 +274,7 @@ mod tests {
         let backend = Scripted::new();
         backend.on_validate(|events| Ok(invalid_for(events, &["bad"])));
         backend.on_sync(|events| Ok(events.iter().map(|e| failed(e, api_error(503))).collect()));
-        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
         let Outcome::Rejected { quarantine, .. } = outcome else { panic!("{outcome:?}") };
         assert_eq!(quarantine.entries().count(), 1);
     }
@@ -290,7 +290,7 @@ mod tests {
                 Err(BackendError::Transport("down".into()))
             }
         });
-        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
         let Outcome::Rejected { quarantine, .. } = outcome else { panic!("{outcome:?}") };
         assert_eq!(quarantine.entries().count(), 1);
     }
@@ -299,7 +299,7 @@ mod tests {
     async fn a_dump_failure_is_a_rejection_not_an_error() {
         let backend = Scripted::new();
         *backend.dump_error.lock().unwrap() = Some("down".into());
-        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["a"]), Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::Apisix, &service_yaml(&["a"]), Quarantine::default()).await;
         assert!(matches!(outcome, Outcome::Rejected { .. }), "{outcome:?}");
     }
 
@@ -307,7 +307,7 @@ mod tests {
     async fn quarantines_resources_reported_by_validate_and_pushes_the_rest() {
         let backend = Scripted::new();
         backend.on_validate(|events| Ok(invalid_for(events, &["bad"])));
-        let outcome = run(&backend, BackendKind::ApisixStandalone, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::ApisixStandalone, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
         let Outcome::Synced { quarantine } = outcome else { panic!("{outcome:?}") };
         assert!(quarantine.contains(&svc_key(&backend, "bad")));
         assert_eq!(backend.pushed_names(), vec![vec!["good".to_string()]]);
@@ -323,7 +323,7 @@ mod tests {
                 .map(|e| if e.resource_name == "bad" { failed(e, api_error(400)) } else { all_ok(std::slice::from_ref(e)).remove(0) })
                 .collect())
         });
-        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
         let Outcome::Synced { quarantine } = outcome else { panic!("{outcome:?}") };
         assert_eq!(quarantine.entries().count(), 1);
         let pushed = backend.pushed_names();
@@ -335,7 +335,7 @@ mod tests {
     async fn retriable_failures_are_not_quarantined() {
         let backend = Scripted::new();
         backend.on_sync(|events| Ok(events.iter().map(|e| failed(e, api_error(503))).collect()));
-        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["a"]), Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::Apisix, &service_yaml(&["a"]), Quarantine::default()).await;
         assert!(matches!(outcome, Outcome::Rejected { .. }), "{outcome:?}");
     }
 
@@ -356,7 +356,7 @@ mod tests {
                 })
                 .collect())
         });
-        let outcome = run(&backend, BackendKind::Apisix, &yaml, Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::Apisix, &yaml, Quarantine::default()).await;
         let Outcome::Synced { quarantine } = outcome else { panic!("{outcome:?}") };
         assert!(quarantine.entries().all(|(k, _)| k.resource_type == ResourceType::Service));
         assert_eq!(quarantine.entries().count(), 1);
@@ -374,7 +374,7 @@ mod tests {
                 confirmed: None,
             }])
         });
-        let outcome = run(&backend, BackendKind::ApisixStandalone, &service_yaml(&["a"]), Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::ApisixStandalone, &service_yaml(&["a"]), Quarantine::default()).await;
         let Outcome::Rejected { message, .. } = outcome else { panic!("{outcome:?}") };
         assert!(message.contains("400"));
     }
@@ -386,7 +386,7 @@ mod tests {
             let name = events.first().map(|e| e.resource_name.clone()).unwrap_or_default();
             Ok(invalid_for(events, &[name.as_str()]))
         });
-        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["a", "b", "c", "d", "e"]), Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::Apisix, &service_yaml(&["a", "b", "c", "d", "e"]), Quarantine::default()).await;
         assert!(matches!(outcome, Outcome::Rejected { .. }), "{outcome:?}");
         assert!(backend.validated.lock().unwrap().len() <= 4);
     }
@@ -394,7 +394,7 @@ mod tests {
     #[tokio::test]
     async fn no_events_is_skipped() {
         let backend = Scripted::new();
-        let outcome = run(&backend, BackendKind::Apisix, "services: []\n", Quarantine::default()).await;
+        let outcome = run(&backend, BackendType::Apisix, "services: []\n", Quarantine::default()).await;
         assert!(matches!(outcome, Outcome::Skipped { .. }), "{outcome:?}");
         assert!(backend.pushed.lock().unwrap().is_empty());
     }
@@ -402,12 +402,12 @@ mod tests {
     #[tokio::test]
     async fn changed_content_releases_a_quarantined_resource() {
         let backend = Scripted::new();
-        let probe = run(&backend, BackendKind::Apisix, &service_yaml(&["a"]), Quarantine::default()).await;
+        let probe = run(&backend, BackendType::Apisix, &service_yaml(&["a"]), Quarantine::default()).await;
         assert!(matches!(probe, Outcome::Synced { .. }));
         let mut q = Quarantine::default();
         q.insert(svc_key(&backend, "a"), "stale-hash".into(), "bad".into());
         backend.pushed.lock().unwrap().clear();
-        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["a"]), q).await;
+        let outcome = run(&backend, BackendType::Apisix, &service_yaml(&["a"]), q).await;
         let Outcome::Synced { quarantine } = outcome else { panic!("{outcome:?}") };
         assert!(quarantine.is_empty());
         assert_eq!(backend.pushed_names(), vec![vec!["a".to_string()]]);

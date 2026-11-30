@@ -336,10 +336,6 @@ mod tests {
         let cli = Cli::try_parse_from([
             "adc",
             "controller",
-            "--backend",
-            "apisix",
-            "--label-selector",
-            "a=b",
             "--lease-namespace",
             "ns",
         ])

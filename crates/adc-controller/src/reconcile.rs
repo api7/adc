@@ -14,9 +14,9 @@ use kube::runtime::{WatchStreamExt, reflector, watcher};
 use kube::{Api, Client, ResourceExt};
 use tokio::sync::Notify;
 
-use crate::args::{BackendKind, RunArgs};
+use crate::args::RunArgs;
 use crate::backends::BackendProblem;
-use crate::crd::{ADCBackend, ADCBackendStatus, ADCConfig, ADCConfigStatus, BackendType};
+use crate::crd::{ADCBackend, ADCBackendStatus, ADCConfig, ADCConfigStatus};
 use crate::error::ControllerError;
 use crate::groups::{self, GroupKey, Unresolved};
 use crate::leader;
@@ -76,14 +76,6 @@ pub struct PassReport {
     pub failed: HashSet<GroupKey>,
     /// The message the gateway refused each failed group with.
     pub rejected: Vec<(GroupKey, String)>,
-}
-
-fn temporary_kind(kind: BackendType) -> BackendKind {
-    match kind {
-        BackendType::Apisix => BackendKind::Apisix,
-        BackendType::Api7ee => BackendKind::Api7Ee,
-        BackendType::ApisixStandalone => BackendKind::ApisixStandalone,
-    }
 }
 
 pub fn cr_ref(cr: &ADCConfig) -> CrRef {
@@ -171,7 +163,7 @@ async fn sync_group(
             Some(Outcome::Synced { quarantine: held })
         } else {
             let outcome =
-                run_pass(target.backend.as_ref(), temporary_kind(target.kind), &merged.merged, &target.selector, held).await?;
+                run_pass(target.backend.as_ref(), target.kind, &merged.merged, &target.selector, held).await?;
             state.last_synced = match &outcome {
                 Outcome::Synced { quarantine } | Outcome::Skipped { quarantine } => Some((marker.0, fingerprint(quarantine))),
                 Outcome::Rejected { .. } => None,

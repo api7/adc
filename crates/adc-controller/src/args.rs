@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 use kube::CustomResourceExt;
 
 use crate::crd::{ADCBackend, ADCConfig};
@@ -21,7 +21,7 @@ pub struct ControllerCommand {
 
 #[derive(Subcommand, Debug)]
 pub enum ControllerSubcommand {
-    /// print the ADCConfig CRD as YAML, for development and debugging
+    /// print the ADCConfig and ADCBackend CRDs as YAML, for development and debugging
     Crd,
 }
 
@@ -42,66 +42,7 @@ impl ControllerCommand {
     }
 }
 
-#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackendKind {
-    #[value(name = "apisix")]
-    Apisix,
-    #[value(name = "api7ee")]
-    Api7Ee,
-    #[value(name = "apisix-standalone")]
-    ApisixStandalone,
-}
-
-/// The one gateway the controller pushes to.
-#[derive(Args, Debug)]
-pub struct BackendArgs {
-    /// type of backend to connect to
-    #[arg(long, env = "ADC_BACKEND", default_value = "apisix")]
-    pub backend: BackendKind,
-
-    /// HTTP address of the backend (comma separated for apisix-standalone)
-    #[arg(long, env = "ADC_SERVER", default_value = "http://localhost:9180")]
-    pub server: String,
-
-    /// token for the backend (comma separated for apisix-standalone)
-    #[arg(long, env = "ADC_TOKEN", hide_env_values = true)]
-    pub token: Option<String>,
-
-    /// gateway group to operate on (api7ee only)
-    #[arg(long, env = "ADC_GATEWAY_GROUP", default_value = "default")]
-    pub gateway_group: String,
-
-    /// only resources carrying these labels are managed (key=value, comma
-    /// separated or repeatable, at least one required)
-    #[arg(long, env = "ADC_LABEL_SELECTOR", value_delimiter = ',', required = true)]
-    pub label_selector: Vec<String>,
-
-    /// timeout for connecting to the backend (examples: 10s, 1h10m)
-    #[arg(long, default_value = "10s", value_parser = parse_timeout)]
-    pub timeout: Duration,
-
-    /// number of concurrent requests to the backend
-    #[arg(long, default_value_t = 10)]
-    pub request_concurrent: usize,
-
-    /// path to the CA certificate used to verify the backend
-    #[arg(long = "ca-cert-file", env = "ADC_CA_CERT_FILE", value_parser = read_file_bytes)]
-    pub ca_cert_pem: Option<FileBytes>,
-
-    /// path to the mutual TLS client certificate
-    #[arg(long = "tls-client-cert-file", env = "ADC_TLS_CLIENT_CERT_FILE", value_parser = read_file_bytes, requires = "tls_client_key_pem")]
-    pub tls_client_cert_pem: Option<FileBytes>,
-
-    /// path to the mutual TLS client key
-    #[arg(long = "tls-client-key-file", env = "ADC_TLS_CLIENT_KEY_FILE", value_parser = read_file_bytes, requires = "tls_client_cert_pem")]
-    pub tls_client_key_pem: Option<FileBytes>,
-
-    /// disable verification of the backend TLS certificate
-    #[arg(long, env = "ADC_TLS_SKIP_VERIFY")]
-    pub tls_skip_verify: bool,
-}
-
-/// How `adc controller run` writes its log lines.
+/// How `adc controller` writes its log lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum LogFormat {
     /// Human readable lines.
@@ -112,9 +53,6 @@ pub enum LogFormat {
 
 #[derive(Args, Debug)]
 pub struct RunArgs {
-    #[command(flatten)]
-    pub backend: BackendArgs,
-
     /// format of the log lines, the level is set with RUST_LOG (default info)
     #[arg(long, env = "ADC_LOG_FORMAT", value_enum, default_value_t = LogFormat::Text)]
     pub log_format: LogFormat,
@@ -148,15 +86,6 @@ pub(crate) fn parse_timeout(raw: &str) -> Result<Duration, String> {
     humantime::parse_duration(raw).map_err(|e| e.to_string())
 }
 
-/// The content of one file. A newtype, because clap treats a `Vec` field as
-/// a list of values rather than one parsed value.
-#[derive(Debug, Clone)]
-pub struct FileBytes(pub Vec<u8>);
-
-fn read_file_bytes(raw: &str) -> Result<FileBytes, String> {
-    std::fs::read(raw).map(FileBytes).map_err(|e| format!("{raw}: {e}"))
-}
-
 fn parse_positive(raw: &str) -> Result<Duration, String> {
     let duration = parse_timeout(raw)?;
     if duration.is_zero() {
@@ -165,7 +94,6 @@ fn parse_positive(raw: &str) -> Result<Duration, String> {
     Ok(duration)
 }
 
-/// The `ADCConfig` CRD rendered as YAML.
 /// Both CRDs as one multi document YAML stream.
 pub fn print_crd() -> Result<String, ControllerError> {
     let config = serde_yaml_ng::to_string(&ADCConfig::crd())?;
@@ -186,35 +114,25 @@ mod tests {
     }
 
     #[test]
-    fn run_requires_a_label_selector() {
-        let result = Wrapper::try_parse_from(["x", "--lease-namespace", "ns", "--token", "t"]);
-        assert!(result.is_err());
+    fn run_args_have_no_gateway_flags() {
+        for flag in ["--server", "--token", "--label-selector", "--backend", "--ca-cert-file", "--timeout"] {
+            let result = Wrapper::try_parse_from(["x", "--lease-namespace", "ns", flag, "v"]);
+            assert!(result.is_err(), "{flag} must not be a controller flag");
+        }
+        assert!(Wrapper::try_parse_from(["x", "--lease-namespace", "ns"]).is_ok());
     }
 
     #[test]
-    fn tls_files_parse_as_one_buffer_each() {
-        let dir = std::env::temp_dir().join(format!("adc-controller-tls-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let ca = dir.join("ca.pem");
-        std::fs::write(&ca, b"pem bytes").unwrap();
-        let parsed = Wrapper::try_parse_from([
-            "x",
-            "--lease-namespace",
-            "ns",
-            "--label-selector",
-            "a=b",
-            "--ca-cert-file",
-            ca.to_str().unwrap(),
-        ])
-        .unwrap();
-        assert_eq!(parsed.run.backend.ca_cert_pem.map(|f| f.0), Some(b"pem bytes".to_vec()));
+    fn lease_namespace_is_still_required() {
+        let parsed = Wrapper::try_parse_from(["x"]).unwrap();
+        assert!(parsed.run.lease_namespace().is_err());
+        let parsed = Wrapper::try_parse_from(["x", "--lease-namespace", "ns"]).unwrap();
+        assert_eq!(parsed.run.lease_namespace().unwrap(), "ns");
     }
 
     #[test]
     fn resync_interval_must_be_positive() {
-        let result = Wrapper::try_parse_from([
-            "x", "--lease-namespace", "ns", "--label-selector", "a=b", "--resync-interval", "0s",
-        ]);
+        let result = Wrapper::try_parse_from(["x", "--lease-namespace", "ns", "--resync-interval", "0s"]);
         assert!(result.is_err());
     }
 
@@ -226,22 +144,5 @@ mod tests {
             .map(|doc| serde_yaml_ng::from_str::<serde_json::Value>(doc).unwrap()["spec"]["names"]["kind"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(kinds, ["ADCConfig", "ADCBackend"]);
-    }
-
-    #[test]
-    fn a_run_without_a_lease_namespace_is_rejected_when_it_starts() {
-        let parsed = Wrapper::try_parse_from(["x", "--label-selector", "a=b"]).unwrap();
-        assert!(parsed.run.lease_namespace().is_err());
-        let parsed = Wrapper::try_parse_from(["x", "--label-selector", "a=b", "--lease-namespace", "ns"]).unwrap();
-        assert_eq!(parsed.run.lease_namespace().unwrap(), "ns");
-    }
-
-    #[test]
-    fn run_accepts_comma_separated_selector() {
-        let parsed = Wrapper::try_parse_from([
-            "x", "--lease-namespace", "ns", "--label-selector", "a=b,c=d",
-        ])
-        .unwrap();
-        assert_eq!(parsed.run.backend.label_selector, vec!["a=b", "c=d"]);
     }
 }

@@ -1,4 +1,4 @@
-//! Logging for `adc controller run`: a long running process, so it logs
+//! Logging for `adc controller`: a long running process, so it logs
 //! like a server (timestamps, targets, `info` by default) rather than like
 //! the one-shot commands.
 

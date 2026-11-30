@@ -75,10 +75,11 @@ jobs:
       - name: Create a kind cluster
         run: kind create cluster --wait 120s
 
-      - name: Install the CRD
+      - name: Install the CRDs
         run: |
           ./target/debug/adc controller crd | kubectl apply -f -
           kubectl wait --for=condition=Established crd/adcconfigs.adc.api7.ai --timeout=60s
+          kubectl wait --for=condition=Established crd/adcbackends.adc.api7.ai --timeout=60s
 
       - name: Start a standalone gateway
         working-directory: ./e2e/apisix-standalone
@@ -95,12 +96,24 @@ jobs:
       - name: Start the controller
         run: |
           ./target/debug/adc controller \
-            --backend apisix-standalone \
-            --server http://127.0.0.1:19180 \
-            --label-selector e2e=controller \
             --lease-namespace default \
             --debounce 1s > controller.log 2>&1 &
           echo $! > controller.pid
+
+      - name: A backend becomes ready
+        run: |
+          kubectl apply -f - <<YAML
+          apiVersion: adc.api7.ai/v1alpha1
+          kind: ADCBackend
+          metadata:
+            name: gateway
+          spec:
+            type: apisix-standalone
+            servers: [http://127.0.0.1:19180]
+            token:
+              value: ${ADC_TOKEN}
+          YAML
+          kubectl wait --for=condition=Ready adcbackend/gateway --timeout=90s
 
       - name: A config is synced to the gateway
         run: |
@@ -110,6 +123,8 @@ jobs:
           metadata:
             name: first
           spec:
+            backendRef:
+              name: gateway
             config: |
               services:
                 - name: smoke
@@ -130,6 +145,8 @@ jobs:
           metadata:
             name: second
           spec:
+            backendRef:
+              name: gateway
             configObject:
               services:
                 - name: smoke
@@ -142,6 +159,27 @@ jobs:
           kubectl wait --for=condition=Degraded=True adcconfig/second --timeout=90s
           test "$(kubectl get adcconfig second -o jsonpath='{.status.conditions[?(@.type=="Degraded")].reason}')" = Conflict
           kubectl wait --for=condition=Synced adcconfig/first --timeout=30s
+
+      - name: A config without a backendRef is not pushed
+        run: |
+          kubectl apply -f - <<'YAML'
+          apiVersion: adc.api7.ai/v1alpha1
+          kind: ADCConfig
+          metadata:
+            name: orphan
+          spec:
+            config: |
+              services:
+                - name: orphan
+                  upstream:
+                    nodes:
+                      - host: 127.0.0.1
+                        port: 80
+                        weight: 1
+          YAML
+          kubectl wait --for=condition=ResolvedRefs=False adcconfig/orphan --timeout=90s
+          test "$(kubectl get adcconfig orphan -o jsonpath='{.status.conditions[?(@.type=="ResolvedRefs")].reason}')" = NoBackendRef
+          ! curl -s -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs | grep -q '"name":"orphan"'
 
       - name: Show the controller log
         if: always()
