@@ -16,15 +16,26 @@ use serde_json::Value;
     status = "ADCConfigStatus"
 )]
 #[x_kube(validation = "has(self.config) != has(self.configObject)")]
+#[serde(rename_all = "camelCase")]
 pub struct ADCConfigSpec {
+    /// The `ADCBackend` in the same namespace this configuration is pushed
+    /// to. Without it nothing is pushed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_ref: Option<BackendRef>,
+
     /// An ADC configuration as a YAML document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<String>,
 
     /// An ADC configuration as a YAML object.
-    #[serde(default, rename = "configObject", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "object_schema")]
     pub config_object: Option<Value>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+pub struct BackendRef {
+    pub name: String,
 }
 
 fn object_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -43,6 +54,9 @@ pub struct ADCConfigStatus {
     pub conditions: Vec<Condition>,
     #[serde(default)]
     pub quarantined: Vec<QuarantinedResource>,
+    /// The backend the conditions above were computed for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_ref: Option<String>,
 }
 
 /// A resource the controller refuses to push until its content changes.
@@ -241,5 +255,28 @@ mod tests {
         assert_eq!(spec.token.secret_key_ref.as_ref().unwrap().key, "token");
         assert_eq!(spec.tls.unwrap().ca.unwrap().value.as_deref(), Some("pem"));
         assert_eq!(spec.request_concurrency, Some(4));
+    }
+
+    #[test]
+    fn adcconfig_schema_has_an_optional_backend_ref() {
+        let crd = crd_json();
+        let spec = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"];
+        assert_eq!(spec["properties"]["backendRef"]["properties"]["name"]["type"], "string");
+        let required = spec["required"].as_array().cloned().unwrap_or_default();
+        assert!(!required.iter().any(|r| r == "backendRef"), "{required:?}");
+        assert_eq!(spec["properties"]["backendRef"]["required"][0], "name");
+    }
+
+    #[test]
+    fn adcconfig_status_records_the_backend_ref() {
+        let crd = crd_json();
+        let status = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["status"];
+        assert_eq!(status["properties"]["backendRef"]["type"], "string");
+    }
+
+    #[test]
+    fn a_spec_with_a_backend_ref_deserializes() {
+        let spec: ADCConfigSpec = serde_yaml_ng::from_str("config: x\nbackendRef:\n  name: prod\n").unwrap();
+        assert_eq!(spec.backend_ref.unwrap().name, "prod");
     }
 }

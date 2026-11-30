@@ -41,7 +41,7 @@ pub fn selector() -> HashMap<String, String> {
 
 pub fn desired(yaml: &str) -> Configuration {
     let labels = managed_labels(&selector());
-    merge::parse(&ADCConfigSpec { config: Some(yaml.into()), config_object: None }, &labels).unwrap()
+    merge::parse(&ADCConfigSpec { config: Some(yaml.into()), config_object: None, backend_ref: None }, &labels).unwrap()
 }
 
 /// A service with one node, optionally carrying a plugin the gateway rejects
@@ -102,7 +102,7 @@ pub fn quarantine_of(outcome: Outcome) -> Quarantine {
 
 /// Writes a resource without any selector label, like another tool would.
 pub async fn push_foreign(backend: &dyn Backend, kind: BackendKind, yaml: &str) {
-    let spec = ADCConfigSpec { config: Some(yaml.into()), config_object: None };
+    let spec = ADCConfigSpec { config: Some(yaml.into()), config_object: None, backend_ref: None };
     let config = merge::parse(&spec, &HashMap::new()).unwrap();
     run_pass(backend, kind, &config, &HashMap::new(), Quarantine::default()).await.unwrap();
 }

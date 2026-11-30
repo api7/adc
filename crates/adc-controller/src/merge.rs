@@ -222,7 +222,7 @@ mod tests {
     }
 
     fn spec_yaml(yaml: &str) -> ADCConfigSpec {
-        ADCConfigSpec { config: Some(yaml.into()), config_object: None }
+        ADCConfigSpec { config: Some(yaml.into()), config_object: None, backend_ref: None }
     }
 
     fn parsed(yaml: &str) -> Result<Configuration, ParseError> {
@@ -239,9 +239,9 @@ mod tests {
 
     #[test]
     fn parse_rejects_both_and_neither() {
-        let both = ADCConfigSpec { config: Some("{}".into()), config_object: Some(json!({})) };
+        let both = ADCConfigSpec { config: Some("{}".into()), config_object: Some(json!({})), backend_ref: None };
         assert!(matches!(parse(&both, &HashMap::new()), Err(ParseError::Exclusive)));
-        let neither = ADCConfigSpec { config: None, config_object: None };
+        let neither = ADCConfigSpec { config: None, config_object: None, backend_ref: None };
         assert!(matches!(parse(&neither, &HashMap::new()), Err(ParseError::Exclusive)));
     }
 
@@ -249,7 +249,7 @@ mod tests {
     fn parse_accepts_config_string_and_config_object_equivalently() {
         let a = parsed(&svc("s")).unwrap();
         let object = serde_yaml_ng::from_str::<serde_json::Value>(&svc("s")).unwrap();
-        let b = parse(&ADCConfigSpec { config: None, config_object: Some(object) }, &HashMap::new()).unwrap();
+        let b = parse(&ADCConfigSpec { config: None, config_object: Some(object), backend_ref: None }, &HashMap::new()).unwrap();
         assert_eq!(a, b);
     }
 

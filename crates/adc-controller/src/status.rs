@@ -117,7 +117,7 @@ pub fn compute(
         })
         .collect();
 
-    ADCConfigStatus { observed_generation: Some(cr.generation), conditions, quarantined }
+    ADCConfigStatus { observed_generation: Some(cr.generation), conditions, quarantined, backend_ref: None }
 }
 
 #[cfg(test)]

@@ -369,7 +369,7 @@ mod tests {
     use crate::testing::*;
 
     fn make(name: &str, secs: i64, yaml: &str) -> ADCConfig {
-        let mut cr = ADCConfig::new(name, ADCConfigSpec { config: Some(yaml.into()), config_object: None });
+        let mut cr = ADCConfig::new(name, ADCConfigSpec { config: Some(yaml.into()), config_object: None, backend_ref: None });
         cr.metadata.namespace = Some("ns".into());
         cr.metadata.generation = Some(1);
         cr.metadata.creation_timestamp = Some(Time(k8s_openapi::jiff::Timestamp::from_second(secs).unwrap()));
@@ -427,7 +427,7 @@ mod tests {
         let labels: HashMap<String, String> = (0..6).map(|i| (format!("k{i}"), format!("v{i}"))).collect();
         let build = || {
             crate::merge::parse(
-                &ADCConfigSpec { config: Some(service_yaml(&["x"])), config_object: None },
+                &ADCConfigSpec { config: Some(service_yaml(&["x"])), config_object: None, backend_ref: None },
                 &labels,
             )
             .unwrap()

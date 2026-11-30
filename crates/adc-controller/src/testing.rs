@@ -131,7 +131,7 @@ pub fn capture_logs() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
 
 pub fn config(yaml: &str) -> Configuration {
     merge::parse(
-        &crate::crd::ADCConfigSpec { config: Some(yaml.into()), config_object: None },
+        &crate::crd::ADCConfigSpec { config: Some(yaml.into()), config_object: None, backend_ref: None },
         &HashMap::new(),
     )
     .unwrap()
