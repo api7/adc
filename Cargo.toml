@@ -9,6 +9,7 @@ members = [
   "crates/adc-backend-apisix-standalone",
   "crates/adc-converter-openapi",
   "crates/adc-cli",
+  "crates/adc-controller",
 ]
 
 [workspace.package]
@@ -43,6 +44,8 @@ serde_yaml_ng = "0.10"
 dashmap = "6"
 rstest = "0.29.0"
 proptest = "1"
+kube = { version = "5.2", default-features = false, features = ["client", "runtime", "derive", "rustls-tls", "aws-lc-rs"] }
+k8s-openapi = { version = "0.29", features = ["latest", "schemars"] }
 
 [profile.release]
 opt-level = 3

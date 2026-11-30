@@ -1,0 +1,19 @@
+//! Kubernetes controller that merges every `ADCConfig` in the cluster and
+//! pushes the result to a gateway backend.
+
+pub mod args;
+pub mod crd;
+pub mod error;
+
+pub use args::{ControllerCommand, RunArgs};
+pub use error::ControllerError;
+
+pub async fn run_command(command: ControllerCommand) -> Result<(), ControllerError> {
+    match command {
+        ControllerCommand::Crd => {
+            print!("{}", args::print_crd()?);
+            Ok(())
+        }
+        ControllerCommand::Run(_) => Err(ControllerError::msg("controller run is not implemented yet")),
+    }
+}
