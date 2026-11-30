@@ -92,7 +92,7 @@ pub struct RunArgs {
     #[arg(long, default_value = "15s", value_parser = parse_timeout)]
     pub lease_duration: Duration,
 
-    /// how long the leader keeps retrying a renewal before giving up
+    /// point inside the lease at which the leader renews, must be shorter than the lease duration
     #[arg(long, default_value = "10s", value_parser = parse_timeout)]
     pub renew_deadline: Duration,
 

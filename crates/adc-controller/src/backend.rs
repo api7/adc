@@ -38,6 +38,30 @@ pub fn label_selector(args: &BackendArgs) -> Result<HashMap<String, String>, Con
     Ok(selector)
 }
 
+fn tls_config(args: &BackendArgs) -> TlsConfig {
+    TlsConfig {
+        ca_cert_pem: args.ca_cert_pem.clone(),
+        client_cert_pem: args.tls_client_cert_pem.clone(),
+        client_key_pem: args.tls_client_key_pem.clone(),
+        skip_verify: args.tls_skip_verify,
+    }
+}
+
+/// Every dump must reach the gateway: apisix-standalone keeps its state in
+/// memory, so a restarted gateway would otherwise look unchanged for as long
+/// as the process-wide cache lives.
+pub fn standalone_options(args: &BackendArgs) -> adc_backend_apisix_standalone::BackendOptions {
+    adc_backend_apisix_standalone::BackendOptions {
+        servers: args.server.split(',').map(str::to_string).collect(),
+        tokens: args.token.as_deref().unwrap_or_default().split(',').map(str::to_string).collect(),
+        cache_key: "adc-controller".to_string(),
+        bypass_cache: true,
+        timeout: Some(args.timeout),
+        tls: tls_config(args),
+        shared_client: None,
+    }
+}
+
 /// The labels written onto every merged resource: the user selector plus the
 /// marker the other ADC commands put on what they manage.
 pub fn managed_labels(selector: &HashMap<String, String>) -> HashMap<String, String> {
@@ -54,12 +78,7 @@ pub fn build_backend(args: &BackendArgs) -> Result<Box<dyn Backend>, ControllerE
         .ok_or_else(|| ControllerError::msg("a backend token is required: pass --token or set ADC_TOKEN"))?;
     let servers: Vec<String> = args.server.split(',').map(str::to_string).collect();
     let tokens: Vec<String> = token.split(',').map(str::to_string).collect();
-    let tls = TlsConfig {
-        ca_cert_pem: args.ca_cert_pem.clone(),
-        client_cert_pem: args.tls_client_cert_pem.clone(),
-        client_key_pem: args.tls_client_key_pem.clone(),
-        skip_verify: args.tls_skip_verify,
-    };
+    let tls = tls_config(args);
     let filter = ResourceFilter { include: Default::default(), exclude: Default::default(), label_selector };
     let http = || {
         HttpClient::new(HttpClientConfig {
@@ -81,16 +100,8 @@ pub fn build_backend(args: &BackendArgs) -> Result<Box<dyn Backend>, ControllerE
             args.request_concurrent,
         )),
         BackendKind::ApisixStandalone => Box::new(
-            adc_backend_apisix_standalone::Backend::new(adc_backend_apisix_standalone::BackendOptions {
-                servers,
-                tokens,
-                cache_key: "adc-controller".to_string(),
-                bypass_cache: false,
-                timeout: Some(args.timeout),
-                tls,
-                shared_client: None,
-            })
-            .map_err(|e| ControllerError::msg(e.to_string()))?,
+            adc_backend_apisix_standalone::Backend::new(standalone_options(args))
+                .map_err(|e| ControllerError::msg(e.to_string()))?,
         ),
     })
 }
@@ -196,6 +207,14 @@ mod tests {
         assert_eq!(labels.get("a").map(String::as_str), Some("b"));
         assert_eq!(labels.get("managed-by").map(String::as_str), Some("adc"));
         assert!(!selector.contains_key("managed-by"));
+    }
+
+    #[test]
+    fn standalone_options_bypass_the_process_wide_cache() {
+        let mut a = args(&["a=b"]);
+        a.backend = BackendKind::ApisixStandalone;
+        let options = standalone_options(&a);
+        assert!(options.bypass_cache, "a restarted gateway would otherwise look unchanged for an hour");
     }
 
     #[test]

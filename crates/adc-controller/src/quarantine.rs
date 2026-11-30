@@ -71,11 +71,14 @@ impl Quarantine {
 /// Hash of what the event would write, independent of JSON key order.
 /// `None` for a delete.
 pub fn content_hash(event: &Event) -> Option<String> {
-    let value = event.kind.new_value()?;
+    event.kind.new_value().map(value_hash)
+}
+
+/// Sha1 of a JSON value with object keys sorted at every depth.
+pub fn value_hash(value: &Value) -> String {
     let mut text = String::new();
     canonical(value, &mut text);
-    let digest = Sha1::digest(text.as_bytes());
-    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    Sha1::digest(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn canonical(value: &Value, out: &mut String) {

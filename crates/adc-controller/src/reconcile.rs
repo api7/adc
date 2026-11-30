@@ -11,7 +11,6 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use kube::api::{Patch, PatchParams};
 use kube::runtime::{WatchStreamExt, reflector, watcher};
 use kube::{Api, Client};
-use sha1::{Digest, Sha1};
 use tokio::sync::Notify;
 
 use crate::args::{BackendKind, RunArgs};
@@ -20,7 +19,7 @@ use crate::crd::{ADCConfig, ADCConfigStatus};
 use crate::error::ControllerError;
 use crate::leader;
 use crate::merge::{self, CrRef};
-use crate::quarantine::Quarantine;
+use crate::quarantine::{Quarantine, value_hash};
 use crate::status;
 use crate::sync::{Outcome, run_pass};
 
@@ -32,6 +31,9 @@ const MAX_RETRY: Duration = Duration::from_secs(300);
 pub struct Ctx {
     pub backend: Arc<dyn Backend>,
     pub kind: BackendKind,
+    /// Only resources with these labels are visible on the gateway.
+    pub selector: HashMap<String, String>,
+    /// Written onto every merged resource: the selector plus `managed-by`.
     pub labels: HashMap<String, String>,
 }
 
@@ -58,9 +60,13 @@ pub fn cr_ref(cr: &ADCConfig) -> CrRef {
     }
 }
 
+/// Independent of map iteration order, so equal configurations always match.
 fn digest(config: &adc_sdk::resources::Configuration) -> String {
-    let bytes = serde_json::to_vec(config).unwrap_or_default();
-    Sha1::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+    value_hash(&serde_json::to_value(config).unwrap_or_default())
+}
+
+fn backoff_next(current: Duration) -> Duration {
+    (current * 2).min(MAX_RETRY)
 }
 
 /// One full reconciliation over every CR. `force` pushes even when the
@@ -92,7 +98,7 @@ pub async fn pass(
         if !force && state.last_synced.as_ref() == Some(&hash) {
             Some(Outcome::Synced { quarantine: held })
         } else {
-            let outcome = run_pass(ctx.backend.as_ref(), ctx.kind, &merged.merged, held).await?;
+            let outcome = run_pass(ctx.backend.as_ref(), ctx.kind, &merged.merged, &ctx.selector, held).await?;
             state.last_synced = matches!(outcome, Outcome::Synced { .. } | Outcome::Skipped { .. }).then_some(hash);
             pushed = matches!(outcome, Outcome::Synced { .. });
             Some(outcome)
@@ -109,7 +115,7 @@ pub async fn pass(
         }
     }
     let rejected = match &outcome {
-        Some(Outcome::Rejected { message }) => Some(message.clone()),
+        Some(Outcome::Rejected { message, .. }) => Some(message.clone()),
         _ => None,
     };
     Ok(PassReport { statuses, pushed, rejected })
@@ -143,10 +149,11 @@ async fn shutdown_signal() {
 }
 
 pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
-    let labels = backend::managed_labels(&backend::label_selector(&args.backend)?);
+    let selector = backend::label_selector(&args.backend)?;
+    let labels = backend::managed_labels(&selector);
     let gateway: Arc<dyn Backend> = Arc::from(backend::build_backend(&args.backend)?);
     backend::check_version(gateway.as_ref(), args.backend.backend).await?;
-    let ctx = Ctx { backend: gateway, kind: args.backend.backend, labels };
+    let ctx = Ctx { backend: gateway, kind: args.backend.backend, selector, labels };
 
     let client = Client::try_default()
         .await
@@ -187,12 +194,18 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
     let mut force = true;
     let mut pending = true;
     let mut retry_delay = MIN_RETRY;
-    let mut retry_at: Option<Duration> = None;
+    let mut retry_at: Option<tokio::time::Instant> = None;
+    let mut was_leader = false;
 
     loop {
         tokio::select! {
             _ = fence.wait_for_leadership() => {}
             _ = &mut shutdown => break,
+        }
+        if !was_leader {
+            was_leader = true;
+            pending = true;
+            force = true;
         }
         if !pending {
             tokio::select! {
@@ -200,18 +213,21 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
                 _ = interval.tick() => force = true,
                 _ = async {
                     match retry_at {
-                        Some(delay) => tokio::time::sleep(delay).await,
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
                         None => std::future::pending::<()>().await,
                     }
                 } => force = true,
-                _ = fence.changed() => continue,
+                _ = fence.changed() => {
+                    was_leader = false;
+                    continue;
+                }
                 _ = &mut shutdown => break,
             }
         }
         pending = false;
         tokio::time::sleep(args.debounce).await;
         if !fence.is_leader() {
-            pending = true;
+            was_leader = false;
             continue;
         }
 
@@ -222,7 +238,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
         };
         let Some(result) = result else {
             tracing::warn!("leadership lost during a pass, abandoning it");
-            pending = true;
+            was_leader = false;
             continue;
         };
         force = false;
@@ -248,8 +264,8 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
             }
         };
         if failed {
-            retry_at = Some(retry_delay);
-            retry_delay = (retry_delay * 2).min(MAX_RETRY);
+            retry_at = Some(tokio::time::Instant::now() + retry_delay);
+            retry_delay = backoff_next(retry_delay);
             force = true;
         } else {
             retry_at = None;
@@ -258,8 +274,11 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
     }
 
     watcher_task.abort();
+    // The lease manager releases the lease once every receiver is gone.
+    let leader::Elector { fence: elector_fence, task } = elector;
+    drop(elector_fence);
     drop(fence);
-    elector.task.abort();
+    let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
     Ok(())
 }
 
@@ -284,7 +303,7 @@ mod tests {
 
     fn setup(backend: Scripted, kind: BackendKind) -> (Arc<Scripted>, Ctx) {
         let backend = Arc::new(backend);
-        let ctx = Ctx { backend: backend.clone(), kind, labels: Default::default() };
+        let ctx = Ctx { backend: backend.clone(), kind, selector: Default::default(), labels: Default::default() };
         (backend, ctx)
     }
 
@@ -294,6 +313,29 @@ mod tests {
 
     fn arcs(crs: &[ADCConfig]) -> Vec<Arc<ADCConfig>> {
         crs.iter().cloned().map(Arc::new).collect()
+    }
+
+    #[test]
+    fn digest_is_stable_across_label_map_orders() {
+        let labels: HashMap<String, String> = (0..6).map(|i| (format!("k{i}"), format!("v{i}"))).collect();
+        let build = || {
+            crate::merge::parse(
+                &ADCConfigSpec { config: Some(service_yaml(&["x"])), config_object: None },
+                &labels,
+            )
+            .unwrap()
+        };
+        let first = digest(&build());
+        for _ in 0..30 {
+            assert_eq!(digest(&build()), first);
+        }
+    }
+
+    #[test]
+    fn backoff_next_doubles_up_to_the_cap() {
+        assert_eq!(backoff_next(Duration::from_secs(5)), Duration::from_secs(10));
+        assert_eq!(backoff_next(Duration::from_secs(200)), Duration::from_secs(300));
+        assert_eq!(backoff_next(Duration::from_secs(300)), Duration::from_secs(300));
     }
 
     #[tokio::test]

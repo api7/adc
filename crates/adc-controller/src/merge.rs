@@ -82,7 +82,13 @@ pub fn parse(spec: &ADCConfigSpec, labels: &HashMap<String, String>) -> Result<C
         _ => return Err(ParseError::Exclusive),
     };
     labels::stamp(&mut value, labels);
-    serde_json::from_value(value).map_err(|e| ParseError::Invalid(e.to_string()))
+    let config: Configuration = serde_json::from_value(value).map_err(|e| ParseError::Invalid(e.to_string()))?;
+    let issues = adc_sdk::lint::lint(&config);
+    if !issues.is_empty() {
+        let text: Vec<String> = issues.iter().map(ToString::to_string).collect();
+        return Err(ParseError::Invalid(text.join("; ")));
+    }
+    Ok(config)
 }
 
 /// One top-level item of a configuration, kept whole so it can be merged.
@@ -251,6 +257,12 @@ mod tests {
     fn parse_reports_invalid_yaml() {
         assert!(matches!(parsed("services: [1"), Err(ParseError::Invalid(_))));
         assert!(matches!(parsed("unknown_field: 1"), Err(ParseError::Invalid(_))));
+    }
+
+    #[test]
+    fn parse_reports_lint_violations() {
+        let yaml = "services:\n  - name: s\n    path_prefix: no-slash\n    upstream:\n      nodes:\n        - host: h\n          port: 80\n          weight: 1\n";
+        assert!(matches!(parsed(yaml), Err(ParseError::Invalid(message)) if message.contains("path_prefix")));
     }
 
     #[test]

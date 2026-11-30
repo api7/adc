@@ -44,3 +44,21 @@ async fn a_route_failing_because_its_service_failed_is_not_quarantined() {
     assert_eq!(service_names(backend.as_ref()).await, vec!["good"]);
     assert_eq!(route_names(backend.as_ref()).await, vec!["r2"], "no orphan route may remain");
 }
+
+#[tokio::test]
+#[ignore]
+async fn resources_without_the_selector_labels_survive_a_pass() {
+    let backend = backend(KIND, SERVER);
+    wipe(backend.as_ref(), KIND).await;
+    push_foreign(backend.as_ref(), KIND, &services(&[service("foreign", false, &[])])).await;
+
+    pass(backend.as_ref(), KIND, &services(&[service("ours", false, &[])]), Quarantine::default()).await;
+    let names: Vec<String> = {
+        let mut all = backend.dump().await.unwrap().services.unwrap_or_default().into_iter().map(|s| s.name).collect::<Vec<_>>();
+        all.sort();
+        all
+    };
+    assert_eq!(names, vec!["ours"], "the labeled dump only shows what the selector matches");
+
+    wipe(backend.as_ref(), KIND).await;
+}

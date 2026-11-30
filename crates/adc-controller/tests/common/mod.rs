@@ -35,6 +35,10 @@ pub fn backend(kind: BackendKind, server: &str) -> Box<dyn Backend> {
     .unwrap()
 }
 
+pub fn selector() -> HashMap<String, String> {
+    HashMap::from([(SELECTOR.0.to_string(), SELECTOR.1.to_string())])
+}
+
 pub fn desired(yaml: &str) -> Configuration {
     let labels = HashMap::from([(SELECTOR.0.to_string(), SELECTOR.1.to_string())]);
     merge::parse(&ADCConfigSpec { config: Some(yaml.into()), config_object: None }, &labels).unwrap()
@@ -64,11 +68,11 @@ pub fn services(parts: &[String]) -> String {
 
 /// Removes everything the controller manages.
 pub async fn reset(backend: &dyn Backend, kind: BackendKind) {
-    run_pass(backend, kind, &Configuration::default(), Quarantine::default()).await.unwrap();
+    run_pass(backend, kind, &Configuration::default(), &selector(), Quarantine::default()).await.unwrap();
 }
 
 pub async fn pass(backend: &dyn Backend, kind: BackendKind, yaml: &str, q: Quarantine) -> Outcome {
-    run_pass(backend, kind, &desired(yaml), q).await.unwrap()
+    run_pass(backend, kind, &desired(yaml), &selector(), q).await.unwrap()
 }
 
 pub async fn service_names(backend: &dyn Backend) -> Vec<String> {
@@ -92,6 +96,18 @@ pub async fn route_names(backend: &dyn Backend) -> Vec<String> {
 pub fn quarantine_of(outcome: Outcome) -> Quarantine {
     match outcome {
         Outcome::Synced { quarantine } | Outcome::Skipped { quarantine } => quarantine,
-        Outcome::Rejected { message } => panic!("the pass was rejected: {message}"),
+        Outcome::Rejected { message, .. } => panic!("the pass was rejected: {message}"),
     }
+}
+
+/// Writes a resource without any selector label, like another tool would.
+pub async fn push_foreign(backend: &dyn Backend, kind: BackendKind, yaml: &str) {
+    let spec = ADCConfigSpec { config: Some(yaml.into()), config_object: None };
+    let config = merge::parse(&spec, &HashMap::new()).unwrap();
+    run_pass(backend, kind, &config, &HashMap::new(), Quarantine::default()).await.unwrap();
+}
+
+/// Removes everything on the gateway, labeled or not.
+pub async fn wipe(backend: &dyn Backend, kind: BackendKind) {
+    run_pass(backend, kind, &Configuration::default(), &HashMap::new(), Quarantine::default()).await.unwrap();
 }

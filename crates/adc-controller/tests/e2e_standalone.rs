@@ -57,3 +57,16 @@ async fn an_unchanged_configuration_is_skipped() {
     let again = pass(backend.as_ref(), KIND, &yaml, Quarantine::default()).await;
     assert!(matches!(again, Outcome::Skipped { .. }), "{again:?}");
 }
+
+#[tokio::test]
+#[ignore]
+async fn resources_without_the_selector_labels_survive_a_pass() {
+    let backend = backend(KIND, SERVER);
+    wipe(backend.as_ref(), KIND).await;
+    push_foreign(backend.as_ref(), KIND, &services(&[service("foreign", false, &[])])).await;
+
+    pass(backend.as_ref(), KIND, &services(&[service("ours", false, &[])]), Quarantine::default()).await;
+    assert_eq!(service_names(backend.as_ref()).await, vec!["foreign", "ours"]);
+
+    wipe(backend.as_ref(), KIND).await;
+}

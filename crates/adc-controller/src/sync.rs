@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use adc_backend_core::filter_configuration_by_labels;
 use adc_differ::DifferV4;
 use adc_sdk::resources::{Configuration, FlatConfiguration};
 use adc_sdk::{Backend, BackendError, BackendSyncOptions, Event, EventType};
@@ -22,8 +23,9 @@ pub enum Outcome {
     /// The gateway already matches the desired state.
     Skipped { quarantine: Quarantine },
     /// The pass failed and no single resource is to blame, or it did not
-    /// converge. The caller retries with backoff.
-    Rejected { message: String },
+    /// converge. The caller retries with backoff. `quarantine` is what the
+    /// pass knew when it stopped, so a failed pass does not forget it.
+    Rejected { message: String, quarantine: Quarantine },
 }
 
 fn key_of(event: &Event) -> ResourceKey {
@@ -38,6 +40,7 @@ pub async fn run_pass(
     backend: &dyn Backend,
     kind: BackendKind,
     desired: &Configuration,
+    selector: &HashMap<String, String>,
     mut quarantine: Quarantine,
 ) -> Result<Outcome, BackendError> {
     let default_value = backend.default_value().await?;
@@ -45,13 +48,15 @@ pub async fn run_pass(
     let mut pushed_any = false;
 
     for _ in 0..MAX_ROUNDS {
-        let remote = FlatConfiguration::from(backend.dump().await?);
+        let mut remote = backend.dump().await?;
+        filter_configuration_by_labels(&mut remote, selector);
+        let remote = FlatConfiguration::from(remote);
         let events = DifferV4::diff(&local, &remote, Some(&default_value));
         quarantine.release_changed(&desired_hashes(&events));
 
         let filtered = match dry_run(backend, &events, &mut quarantine).await? {
             Ok(filtered) => filtered,
-            Err(message) => return Ok(Outcome::Rejected { message }),
+            Err(message) => return Ok(Outcome::Rejected { message, quarantine }),
         };
         if filtered.is_empty() {
             return Ok(if pushed_any { Outcome::Synced { quarantine } } else { Outcome::Skipped { quarantine } });
@@ -60,7 +65,7 @@ pub async fn run_pass(
         let opts = BackendSyncOptions { concurrent: None, exit_on_failure: Some(false) };
         let results = match backend.sync(filtered, opts).await {
             Ok(results) => results,
-            Err(error) => return Ok(Outcome::Rejected { message: error.to_string() }),
+            Err(error) => return Ok(Outcome::Rejected { message: error.to_string(), quarantine }),
         };
         pushed_any = true;
 
@@ -76,7 +81,7 @@ pub async fn run_pass(
         let unattributable = kind == BackendKind::ApisixStandalone
             || failures.iter().any(|f| f.event.as_ref().is_none_or(|e| e.event_type() == EventType::Delete));
         if unattributable {
-            return Ok(Outcome::Rejected { message });
+            return Ok(Outcome::Rejected { message, quarantine });
         }
 
         let failed_parent_creates: HashSet<&str> = failures
@@ -98,10 +103,10 @@ pub async fn run_pass(
             }
         }
         if !added {
-            return Ok(Outcome::Rejected { message });
+            return Ok(Outcome::Rejected { message, quarantine });
         }
     }
-    Ok(Outcome::Rejected { message: "the gateway kept rejecting resources after several rounds".into() })
+    Ok(Outcome::Rejected { message: "the gateway kept rejecting resources after several rounds".into(), quarantine })
 }
 
 /// Quarantines whatever `validate` reports and returns the events that are
@@ -147,6 +152,8 @@ async fn dry_run(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use adc_sdk::{BackendError, EventType, ResourceType};
 
     use super::*;
@@ -161,7 +168,30 @@ mod tests {
     }
 
     async fn run(backend: &Scripted, kind: BackendKind, yaml: &str, q: Quarantine) -> Outcome {
-        run_pass(backend, kind, &config(yaml), q).await.unwrap()
+        run_pass(backend, kind, &config(yaml), &HashMap::new(), q).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn resources_without_the_selector_labels_are_never_deleted() {
+        let backend = Scripted::new();
+        *backend.remote.lock().unwrap() = config(&service_yaml(&["foreign"]));
+        let selector = HashMap::from([("owner".to_string(), "adc".to_string())]);
+        let outcome = run_pass(&backend, BackendKind::Apisix, &config(&service_yaml(&["ours"])), &selector, Quarantine::default())
+            .await
+            .unwrap();
+        assert!(matches!(outcome, Outcome::Synced { .. }), "{outcome:?}");
+        let pushed = backend.pushed.lock().unwrap();
+        assert!(pushed[0].iter().all(|e| e.event_type() != EventType::Delete), "{pushed:?}");
+    }
+
+    #[tokio::test]
+    async fn a_rejected_pass_keeps_what_it_already_quarantined() {
+        let backend = Scripted::new();
+        backend.on_validate(|events| Ok(invalid_for(events, &["bad"])));
+        backend.on_sync(|events| Ok(events.iter().map(|e| failed(e, api_error(503))).collect()));
+        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
+        let Outcome::Rejected { quarantine, .. } = outcome else { panic!("{outcome:?}") };
+        assert_eq!(quarantine.entries().count(), 1);
     }
 
     #[tokio::test]
@@ -236,7 +266,7 @@ mod tests {
             }])
         });
         let outcome = run(&backend, BackendKind::ApisixStandalone, &service_yaml(&["a"]), Quarantine::default()).await;
-        let Outcome::Rejected { message } = outcome else { panic!("{outcome:?}") };
+        let Outcome::Rejected { message, .. } = outcome else { panic!("{outcome:?}") };
         assert!(message.contains("400"));
     }
 

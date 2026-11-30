@@ -61,7 +61,9 @@ There is exactly one gateway per controller. The code keeps it behind `adc_sdk::
 
 ### Label selector is the deletion boundary
 
-The gateway is dumped through the label selector, so the controller only ever updates or deletes resources that carry those labels. Resources created by other tools are invisible to it. An empty selector would make every resource on the gateway look like the controller's own and delete the ones not in any `ADCConfig`, so the flag is required and `managed-by` is not accepted as a key. Every selector pair is written into the labels of the merged resources, and the controller adds `managed-by=adc`.
+The gateway dump is filtered by the label selector on the client side for every backend, so the controller only ever updates or deletes services, ssls, consumers and consumer groups that carry those labels. Resources created by other tools are invisible to it.
+
+Global rules and plugin metadata have no labels. They are managed as a whole: once at least one `ADCConfig` is accepted, any global rule or plugin metadata on the gateway that is not in the merged configuration is deleted, whoever created it. An empty selector would make every resource on the gateway look like the controller's own and delete the ones not in any `ADCConfig`, so the flag is required and `managed-by` is not accepted as a key. Every selector pair is written into the labels of the merged resources, and the controller adds `managed-by=adc`.
 
 Choose a selector no other tool on the same gateway uses.
 
@@ -73,11 +75,13 @@ The service account needs:
 - `adc.api7.ai`, resources `adcconfigs/status`: `patch`
 - `coordination.k8s.io`, resources `leases`: `get`, `list`, `watch`, `create`, `update`, `patch` in `--lease-namespace`
 
+The controller watches `ADCConfig` in all namespaces, so the first two rules need a ClusterRole. The lease rule can be a namespaced Role.
+
 ## How a pass works
 
-1. Every `ADCConfig` is parsed. A config that fails to parse gets `Accepted=False` and is left out, the others proceed.
+1. Every `ADCConfig` is parsed and linted. A config that fails either gets `Accepted=False` and is left out, the others proceed. A left out config is treated as if it did not exist, so as long as at least one other config is accepted, the resources it previously owned are deleted from the gateway. Fix the config rather than leave it broken.
 2. Resource ids are computed and conflicts are resolved, see below.
-3. If no config was accepted the pass stops. An empty merge result would delete everything the controller manages.
+3. If no config was accepted the pass stops. An empty merge result would delete everything the controller manages. This also means deleting the last `ADCConfig` leaves its resources on the gateway, remove them by hand (or keep one empty `ADCConfig`, which pushes an empty configuration and clears them).
 4. The gateway is dumped, the differ produces events, quarantined resources are filtered out, and the events are dry-run with `validate` when the backend supports it.
 5. Events are pushed. Statuses are written back, only where they changed.
 
@@ -96,7 +100,7 @@ A resource the gateway rejects is quarantined instead of blocking everything els
 - Quarantine is applied by dropping the create and update events of that resource after the diff. It is not removed from the desired state, because that would delete the previous version from the gateway. The version already on the gateway therefore stays as the last known good.
 - Delete events are never dropped, so removing a broken resource from its config still cleans up the old version.
 - Dropping the create of a top-level resource also drops the creates nested under it, so no orphan route is left. An update of a service does not hold back its routes.
-- The entry lives in `status.quarantined` with a hash of the content that failed. It is released as soon as the content differs, the state survives restarts and leader changes.
+- The entry lives in `status.quarantined` with a hash of the content that failed. It is released as soon as the content differs, the state survives restarts and leader changes. There is no timed retry: if the cause was on the gateway (for example a plugin that was not enabled), change the resource in any way, or remove its entry from the status, to try again.
 - Only non-retriable failures that can be attributed to an event quarantine a resource. Transport errors and 5xx responses are retried with exponential backoff (5s up to 5m) and never quarantine.
 - A route that fails because its service failed to create is a consequence and is not quarantined.
 
@@ -123,7 +127,9 @@ For apisix-standalone the controller refuses to start below 3.17.0, because with
 
 ## Leader election
 
-Replicas share a Lease. All replicas keep the watch cache warm, only the leader pushes. Election uses the `kube-lease-manager` crate. Before status writes the controller checks the lease, and a pass in progress is abandoned when the lease is lost. A request already sent to the gateway is not cancelled, so a deposed leader can finish one in-flight write. Run with `--lease-duration` comfortably above the gateway timeout if that matters.
+Replicas share a Lease. All replicas keep the watch cache warm, only the leader pushes. Election uses the `kube-lease-manager` crate. Before status writes the controller checks the lease, and a pass in progress is abandoned when the lease is lost. A request already sent to the gateway is not cancelled, so a deposed leader can finish one in-flight write.
+
+The fencing is best effort. The crate does not report a failed renewal, so a leader that can no longer reach the API server keeps believing it leads until its lease has expired and another replica has taken over, and both may push during that window. A graceful shutdown releases the lease.
 
 ## Testing
 

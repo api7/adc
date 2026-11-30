@@ -64,7 +64,7 @@ pub fn compute(
             .collect();
 
         let held = match outcome {
-            Some(Outcome::Synced { quarantine } | Outcome::Skipped { quarantine }) => Some(quarantine),
+            Some(Outcome::Synced { quarantine } | Outcome::Skipped { quarantine } | Outcome::Rejected { quarantine, .. }) => Some(quarantine),
             _ => None,
         };
         let mut messages = conflicts.clone();
@@ -90,7 +90,7 @@ pub fn compute(
 
         drafts.push(match outcome {
             Some(Outcome::Synced { .. } | Outcome::Skipped { .. }) => draft("Synced", "True", "Synced", "pushed to the gateway"),
-            Some(Outcome::Rejected { message }) => draft(
+            Some(Outcome::Rejected { message, .. }) => draft(
                 "Synced",
                 "False",
                 "BackendRejected",
@@ -211,7 +211,7 @@ mod tests {
     fn backend_rejection_marks_every_accepted_cr_synced_false() {
         let mut merge = accepted(&["a"]);
         merge.rejected.push(Rejection { cr: cr("bad"), reason: RejectReason::InvalidConfig("x".into()) });
-        let outcome = Outcome::Rejected { message: "gateway said no".into() };
+        let outcome = Outcome::Rejected { message: "gateway said no".into(), quarantine: Quarantine::default() };
         let a = compute(&cr("a"), None, &merge, Some(&outcome), at(10));
         let synced = cond(&a, "Synced").unwrap();
         assert_eq!((synced.status.as_str(), synced.reason.as_str()), ("False", "BackendRejected"));
@@ -222,12 +222,24 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_outcome_still_lists_the_quarantine() {
+        let mut merge = accepted(&["a"]);
+        merge.owners = HashMap::from([(key("x"), cr("a"))]);
+        let mut quarantine = Quarantine::default();
+        quarantine.insert(key("x"), "h".into(), "plugin error".into());
+        let outcome = Outcome::Rejected { message: "503".into(), quarantine };
+        let status = compute(&cr("a"), None, &merge, Some(&outcome), at(10));
+        assert_eq!(status.quarantined.len(), 1);
+        assert_eq!(cond(&status, "Degraded").unwrap().reason, "Quarantined");
+    }
+
+    #[test]
     fn last_transition_time_is_stable_when_nothing_changed() {
         let merge = accepted(&["a"]);
         let first = compute(&cr("a"), None, &merge, Some(&synced()), at(10));
         let second = compute(&cr("a"), Some(&first), &merge, Some(&synced()), at(99));
         assert_eq!(cond(&second, "Synced").unwrap().last_transition_time, at(10));
-        let flipped = compute(&cr("a"), Some(&second), &merge, Some(&Outcome::Rejected { message: "x".into() }), at(200));
+        let flipped = compute(&cr("a"), Some(&second), &merge, Some(&Outcome::Rejected { message: "x".into(), quarantine: Quarantine::default() }), at(200));
         assert_eq!(cond(&flipped, "Synced").unwrap().last_transition_time, at(200));
         assert_eq!(cond(&flipped, "Accepted").unwrap().last_transition_time, at(10));
     }
