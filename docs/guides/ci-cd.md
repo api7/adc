@@ -12,34 +12,33 @@ The CI/CD runner deploys configuration by running ADC and calling the gateway Ad
 - Create a dedicated credential for the pipeline. Restrict it to the target gateway group or environment when the backend can scope that identity.
 - Decide which resources each pipeline owns before its first deployment. See [Label Selector](./label-selector.md) if more than one team or tool shares a backend.
 
-The examples use ADC `0.29.0` and a file at `gateway/adc.yaml`. Change the version and path to match your repository.
+The examples use ADC `0.32.0` and a file at `gateway/adc.yaml`. Change the version and path to match your repository.
 
-> **Apache APISIX backend:** The ADC Apache APISIX backend is experimental. Although current APISIX releases are tested, some APISIX resources or equivalent configuration forms do not round-trip to an identical representation and can produce a persistent diff. Validate the exact resource types and APISIX version used by your pipeline before adopting automatic production synchronization. See [Apache APISIX backend notes](../../libs/backend-apisix/README.md).
+> **Apache APISIX backend:** The ADC Apache APISIX backend is experimental. Although current APISIX releases are tested, some APISIX resources or equivalent configuration forms do not round-trip to an identical representation and can produce a persistent diff. Validate the exact resource types and APISIX version used by your pipeline before adopting automatic production synchronization. See [Apache APISIX backend notes](../../crates/adc-backend-apisix/README.md).
 
 ## Run ADC in CI
 
 Install a pinned ADC release on the runner, or run the published image. The image is available from Docker Hub (`api7/adc`) and GitHub Container Registry (`ghcr.io/api7/adc`) for `linux/amd64` and `linux/arm64`.
 
-ADC writes `diff.yaml` into the current working directory, so mount the repository and set the container workdir to that mount. The image entrypoint looks up `main.cjs` relative to the workdir, so override the entrypoint and call `/home/nonroot/main.cjs`.
+The image entrypoint is the `adc` binary, so pass the subcommand directly. ADC writes `diff.yaml` into the current working directory, so mount the repository and set the container workdir to that mount.
 
-The image runs as uid `65532`. Do not run it as the host user: `/home/nonroot` is not world-readable, so the binary would be unreachable. Make the mounted directory writable by uid `65532` so ADC can create `diff.yaml` (for example, `chmod a+w .` on a GitHub Actions checkout):
+The image runs as uid `65532` by default. Either make the mounted directory writable by that uid so ADC can create `diff.yaml` (for example, `chmod a+w .` on a GitHub Actions checkout), or run the container as the host user with `--user "$(id -u):$(id -g)"`:
 
 ```bash
-ADC_IMAGE=api7/adc:0.29.0
+ADC_IMAGE=api7/adc:0.32.0
 
 docker run --rm \
   -v "${PWD}:/work" \
   -w /work \
-  --entrypoint /nodejs/bin/node \
   -e ADC_BACKEND \
   -e ADC_SERVER \
   -e ADC_TOKEN \
   -e ADC_GATEWAY_GROUP \
   "$ADC_IMAGE" \
-  /home/nonroot/main.cjs lint -f gateway/adc.yaml
+  lint -f gateway/adc.yaml
 ```
 
-Reuse the same `docker run` options for `validate`, `diff`, `sync`, and `dump`. Mount CA and mutual TLS files read-only when those files are not already in the repository:
+Reuse the same `docker run` options for `validate`, `diff`, `sync`, and `dump`. Mount CA and mutual TLS files read-only. Only non-secret CA material may be stored in the repository. Never commit the client private key used with `ADC_TLS_CLIENT_KEY_FILE`; supply it from a protected secret and mount it read-only:
 
 ```bash
 -v "/path/to/gateway-ca.pem:/certs/gateway-ca.pem:ro" \
@@ -67,6 +66,8 @@ For API7 Enterprise, also set the target gateway group with `ADC_GATEWAY_GROUP` 
 > **Note:** ADC adds the `managed-by=adc` label to supported local resources by default, but that label is not used as a default selector. Without `--label-selector`, `adc sync` still reconciles every resource in the command scope, including resources created outside ADC. Use an explicit selector whenever a backend or gateway group contains resources owned by another team or tool.
 
 Label selectors operate on top-level resources. They cannot divide ownership of routes nested in the same service, and they do not scope `global_rules` or `plugin_metadata`. See [Label Selector](./label-selector.md) before sharing a backend between pipelines.
+
+> **Warning:** Because these two resource types are not scoped, every remote `global_rules` or `plugin_metadata` entry that has no counterpart in the local files is deleted by `adc sync`. This applies when the local section is empty and also when it is missing. Unless the pipeline owns every entry of these types, add `--exclude-resource-type global_rule --exclude-resource-type plugin_metadata` to `validate`, `diff`, `sync`, `dump`, and the drift check. The examples in this guide omit these flags for brevity.
 
 ## Store Connection Settings Securely
 
@@ -104,6 +105,8 @@ adc diff \
 ```
 
 `validate` asks the backend to check the proposed resources without applying them. It requires API7 Enterprise 3.9.10 or later, or Apache APISIX 3.17 or later. On older APISIX versions the Admin API has no `/apisix/admin/configs/validate` endpoint and the command fails; skip `validate` then. `diff` prints a summary and writes the complete machine-readable plan to `diff.yaml`. Upload `diff.yaml` as a CI artifact so reviewers can inspect creates, updates, and deletions.
+
+`diff.yaml` is the complete plan, not a summary. Its `oldValue` and `newValue` fields carry the full resource bodies, which can include consumer keys and other secrets in plugin configuration. Treat it as sensitive: publish it only as a protected artifact that is readable by the people who may approve deployments, give it a short retention period, or redact secret-bearing fields before publishing. The same rule applies to every other `diff.yaml` upload in this guide.
 
 ADC has no apply-plan command. Reviewers inspect `diff.yaml`; they do not apply that file. `adc diff` also exits successfully when it finds differences. If a policy requires the job to fail on drift, inspect `diff.yaml` explicitly as shown in [Detect Drift](#detect-drift).
 
@@ -175,26 +178,30 @@ For configuration that round-trips without backend normalization, `diff.yaml` sh
 []
 ```
 
-If the same diff remains after a successful sync, inspect whether the backend populated defaults or normalized an equivalent configuration form. Align the source file with a stable ADC representation when possible, and test the result again. Do not enable a failing drift job, and do not suppress repeated events blindly: a persistent diff can also indicate a failed operation or real drift. Some Apache APISIX versions fill defaults such as route `priority` and upstream `hash_on`; see [Apache APISIX backend notes](../../libs/backend-apisix/README.md). Test the exact APISIX version your pipeline uses before treating an empty `diff.yaml` as the expected post-sync result.
+If the same diff remains after a successful sync, inspect whether the backend populated defaults or normalized an equivalent configuration form. Align the source file with a stable ADC representation when possible, and test the result again. Do not enable a failing drift job, and do not suppress repeated events blindly: a persistent diff can also indicate a failed operation or real drift. Some Apache APISIX versions fill defaults such as route `priority` and upstream `hash_on`; see [Apache APISIX backend notes](../../crates/adc-backend-apisix/README.md). Test the exact APISIX version your pipeline uses before treating an empty `diff.yaml` as the expected post-sync result.
 
 Then run application-level smoke tests through the gateway. ADC verifies and reconciles gateway configuration, but it does not prove that upstream applications, DNS, certificates, or external dependencies behave as expected.
 
 ## Detect Drift
 
-After confirming that the desired configuration produces a stable empty diff, run a scheduled `diff` with the same target and ownership settings as the deployment job. The following check fails when `diff.yaml` contains one or more events:
+After confirming that the desired configuration produces a stable empty diff, run a scheduled `diff` with the same target and ownership settings as the deployment job. The following check fails when `adc diff` itself fails, or when `diff.yaml` contains one or more events. It removes any stale `diff.yaml` first, so a failed run on a reused runner cannot pass on an old result:
 
 ```bash
+set -euo pipefail
+rm -f diff.yaml
+
 adc diff \
   -f gateway/adc.yaml \
   --label-selector team=catalog,env=production
 
+test -f diff.yaml
 if [ "$(tr -d '[:space:]' < diff.yaml)" != "[]" ]; then
   echo "Gateway configuration drift detected. Review diff.yaml."
   exit 1
 fi
 ```
 
-Upload `diff.yaml` even when the job fails. Investigate whether the difference came from an intentional emergency change, another automation system, an incorrect ownership scope, or a failed deployment. Do not automatically overwrite unexplained production drift before reviewing it.
+Upload `diff.yaml` as a protected artifact even when the job fails, without relaxing the access and retention rules above. Investigate whether the difference came from an intentional emergency change, another automation system, an incorrect ownership scope, or a failed deployment. Do not automatically overwrite unexplained production drift before reviewing it.
 
 ## Roll Back
 
@@ -215,14 +222,14 @@ adc dump \
   -o gateway-backup.yaml
 ```
 
-Treat a dump as sensitive configuration. Store it in an access-controlled artifact location and define a retention policy. Dumped files can include empty `global_rules` and `plugin_metadata` maps. Those resources are not limited by `--label-selector`, so do not sync a dump back until you have removed keys you do not own.
+Treat a dump as sensitive configuration. Store it in an access-controlled artifact location and define a retention policy. A dump can include `global_rules` and `plugin_metadata` entries, and those resources are not limited by `--label-selector`. Do not remove the sections from a dump file to avoid syncing them, because a missing section deletes the remote entries. Exclude those resource types with `--exclude-resource-type` unless the pipeline owns every entry.
 
 ## Map the Model onto Your CI System
 
 Provider YAML differs, but the job boundaries should not:
 
 - Every pull request: `lint` only, with no Admin API credentials.
-- Trusted code only: `diff` against a non-production backend (and `validate` when supported), then upload `diff.yaml`.
+- Trusted code only: `diff` against a non-production backend (and `validate` when supported), then upload `diff.yaml` as a protected artifact.
 - Protected production environment: recalculate the plan, review unexpected operations, then `sync`.
 - One concurrency group per ownership scope for jobs that can call `sync`. Do not cancel an in-progress sync when a newer job is queued.
 - Scheduled drift detection: `diff` only. Do not grant that job permission to `sync`.
