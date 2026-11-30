@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use adc_sdk::{Event, EventType};
+use adc_sdk::{Event, EventType, ResourceType};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
@@ -112,6 +112,14 @@ fn canonical(value: &Value, out: &mut String) {
     }
 }
 
+/// The top-level type that owns a nested resource of type `child`.
+fn parent_type(child: ResourceType) -> ResourceType {
+    match child {
+        ResourceType::ConsumerCredential => ResourceType::Consumer,
+        _ => ResourceType::Service,
+    }
+}
+
 /// Drops the create and update events of quarantined resources. Deletes are
 /// never dropped, so removing a bad resource from a config still cleans the
 /// gateway. When a top-level create is dropped, the creates nested under it
@@ -121,10 +129,10 @@ pub fn filter_events(events: Vec<Event>, quarantine: &Quarantine, failed_creates
         let key = ResourceKey { resource_type: event.resource_type, id: event.resource_id.clone() };
         event.event_type() != EventType::Delete && (quarantine.contains(&key) || failed_creates.contains(&key))
     };
-    let dropped_parents: HashSet<String> = events
+    let dropped_parents: HashSet<(ResourceType, String)> = events
         .iter()
         .filter(|e| e.event_type() == EventType::Create && e.parent_id.is_none() && blocked(e))
-        .map(|e| e.resource_id.clone())
+        .map(|e| (e.resource_type, e.resource_id.clone()))
         .collect();
     events
         .into_iter()
@@ -133,7 +141,9 @@ pub fn filter_events(events: Vec<Event>, quarantine: &Quarantine, failed_creates
                 return false;
             }
             let orphaned = event.event_type() == EventType::Create
-                && event.parent_id.as_ref().is_some_and(|parent| dropped_parents.contains(parent));
+                && event.parent_id.as_ref().is_some_and(|parent| {
+                    dropped_parents.contains(&(parent_type(event.resource_type), parent.clone()))
+                });
             !orphaned
         })
         .collect()
@@ -158,6 +168,21 @@ mod tests {
         let mut e = Event::new(t, EventKind::Create { new_value: json!({"id": id}) }, id, id);
         e.parent_id = parent.map(str::to_string);
         e
+    }
+
+    #[test]
+    fn a_blocked_service_does_not_drop_credentials_of_a_consumer_with_the_same_id() {
+        let mut q = Quarantine::default();
+        q.insert(key(ResourceType::Service, "bob"), "h".into(), "bad".into());
+        let events = vec![
+            create(ResourceType::Service, "bob", None),
+            create(ResourceType::Consumer, "bob", None),
+            create(ResourceType::ConsumerCredential, "cred", Some("bob")),
+            create(ResourceType::Route, "r", Some("bob")),
+        ];
+        let kept = filter_events(events, &q, &HashSet::new());
+        let kept: Vec<_> = kept.iter().map(|e| (e.resource_type, e.resource_id.as_str())).collect();
+        assert_eq!(kept, vec![(ResourceType::Consumer, "bob"), (ResourceType::ConsumerCredential, "cred")]);
     }
 
     fn update(t: ResourceType, id: &str) -> Event {

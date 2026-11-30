@@ -61,7 +61,7 @@ There is exactly one gateway per controller. The code keeps it behind `adc_sdk::
 
 ### Label selector is the deletion boundary
 
-The gateway dump is filtered by the label selector on the client side for every backend, so the controller only ever updates or deletes services, ssls, consumers and consumer groups that carry those labels. Resources created by other tools are invisible to deletes. The unfiltered dump is still used to protect them from overwrites: when a resource the controller wants to create has the same id as a gateway resource outside the selector, it is quarantined with the message `id is used by a resource outside the label selector` instead of being pushed, and it is retried automatically once the other resource is gone.
+The gateway dump is filtered by the label selector on the client side for every backend, so the controller only ever updates or deletes services, ssls, consumers and consumer groups that carry those labels. Resources created by other tools are invisible to deletes. The unfiltered dump is still used to protect them from overwrites: when a resource the controller wants to create has the same id as a gateway resource outside the selector, it is quarantined with the message `id is used by a resource outside the label selector` instead of being pushed, and it is retried automatically once the other resource is gone. The check covers the id of the resource itself. On apisix, a service also writes a standalone upstream with the same id, and that upstream id is not checked against upstreams created by other tools, so do not reuse a service id for an upstream outside the selector.
 
 Global rules and plugin metadata have no labels. They are managed as a whole: once at least one `ADCConfig` is accepted, any global rule or plugin metadata on the gateway that is not in the merged configuration is deleted, whoever created it. An empty selector would make every resource on the gateway look like the controller's own and delete the ones not in any `ADCConfig`, so the flag is required and `managed-by` is not accepted as a key. Every selector pair is written into the labels of the merged resources, and the controller adds `managed-by=adc`.
 
@@ -154,5 +154,5 @@ The `controller-kind` workflow runs the whole controller against a throwaway kin
 ## Pitfalls
 
 - Changing `src/crd.rs` changes the CRD. Re-apply it, the API server keeps the old schema otherwise.
-- Two controllers with different selectors on the same gateway are fine, two with overlapping selectors will delete each other's resources.
+- Two controllers with different selectors on the same gateway keep their services, ssls, consumers and consumer groups apart, but global rules and plugin metadata have no labels and are managed as a whole, so each controller deletes the ones the other pushed. Run one controller per gateway unless neither of them uses global rules or plugin metadata. Two with overlapping selectors will delete each other's resources.
 - A config that sets no labels still gets the selector labels, so a resource written by hand on the gateway with the same labels is treated as managed.
