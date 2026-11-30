@@ -12,7 +12,10 @@ use adc_sdk::{
 use async_trait::async_trait;
 use semver::Version;
 
-use crate::backends::{SecretData, SecretSource};
+use crate::backends::{BackendProblem, SecretData, SecretSource, derived_selector, managed_labels};
+use crate::crd::{ADCBackend, BackendType};
+use crate::provider::{Target, TargetProvider};
+use kube::ResourceExt;
 use crate::merge;
 
 pub type ValidateFn = Box<dyn FnMut(&[Event]) -> Result<BackendValidateResult, BackendError> + Send>;
@@ -200,5 +203,32 @@ impl MemorySecrets {
 impl SecretSource for MemorySecrets {
     async fn get(&self, namespace: &str, name: &str) -> Result<Option<SecretData>, String> {
         Ok(self.items.lock().unwrap().get(&(namespace.to_string(), name.to_string())).cloned())
+    }
+}
+
+type Prepared = Result<(std::sync::Arc<Scripted>, BackendType), BackendProblem>;
+
+/// Hands out a prepared scripted backend (or a problem) per `ADCBackend` name.
+#[derive(Default)]
+pub struct ScriptedTargets {
+    items: Mutex<HashMap<String, Prepared>>,
+}
+
+impl ScriptedTargets {
+    pub fn add(&self, name: &str, backend: std::sync::Arc<Scripted>, kind: BackendType) {
+        self.items.lock().unwrap().insert(name.into(), Ok((backend, kind)));
+    }
+
+    pub fn fail(&self, name: &str, problem: BackendProblem) {
+        self.items.lock().unwrap().insert(name.into(), Err(problem));
+    }
+}
+
+#[async_trait]
+impl TargetProvider for ScriptedTargets {
+    async fn target(&self, backend: &ADCBackend) -> Result<Target, BackendProblem> {
+        let selector = derived_selector(&backend.namespace().unwrap_or_default(), &backend.name_any())?;
+        let (scripted, kind) = self.items.lock().unwrap().get(&backend.name_any()).cloned().expect("no scripted backend")?;
+        Ok(Target { backend: scripted, kind, labels: managed_labels(&selector), selector })
     }
 }
