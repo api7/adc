@@ -48,7 +48,7 @@ body:
       description: Share your environment details. Reports without proper environment details are likely to be closed.
       value: |
         - APISIX version:
-        - ADC version (run `adc version`):
+        - ADC version (run `adc -v`):
         - Operating system (run `uname -a`):
     validations:
       required: true

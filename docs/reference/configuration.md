@@ -4,7 +4,7 @@ ADC uses configuration files to define services, consumers, global rules, plugin
 
 This document describes the configuration file structure and variable syntax. See the [CLI Command Reference](./cli.md) for CLI usage.
 
-For the exhaustive schema, including every field and validation rule, use the generated `schema.json`. It is exported from the Zod schemas in `libs/sdk/src/core/schema.ts` with `nx run cli:export-schema`.
+For the exhaustive schema, including every field and validation rule, use the generated [`schema.json`](../../schema.json). It is exported from the resource model in the `adc-sdk` crate with `cargo run -p adc-sdk --bin export-schema`.
 
 ## Configuration File Structure
 
@@ -242,6 +242,23 @@ global_rules:
       disable: false
     # plugin-specific configuration
 ```
+
+ADC manages exactly one plugin per global rule, and the rule's ID is the plugin name. A global rule on the backend that does not follow this convention (it holds several plugins, no plugin, or its ID differs from its plugin name) cannot be expressed in this map. `adc dump` shows such a rule as a placeholder keyed by the rule's real ID, with the whole rule nested under `plugins`:
+
+```yaml
+global_rules:
+  limit-count: # compliant rule, shown as the plugin configuration
+    count: 10
+  legacy-rules: # non-compliant rule, shown as a placeholder
+    plugins:
+      request-id: {}
+      file-logger:
+        path: logs/file.log
+```
+
+API7's Admin API only accepts a global rule that holds one plugin and whose ID is that plugin's name, so rules written through it are always compliant.
+
+`adc diff` and `adc sync` delete every placeholder from the backend, whether or not the local file declares any global rules, and create or update the compliant rules declared locally. Do not copy a placeholder entry into a configuration file, since its key is a rule ID rather than a plugin name.
 
 ### Plugin Metadata
 

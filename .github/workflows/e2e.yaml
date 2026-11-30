@@ -9,37 +9,15 @@ on:
     branches:
       - main
     types: [opened, synchronize, reopened, labeled]
-env:
-  E2E: "1"
 jobs:
-  cli:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-
-      # Build and test ADC CLI
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: "lts/*"
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-      - name: Install dependencies
-        run: pnpm install
-
-      # Run E2E tests
-      - name: Run E2E tests
-        run: npx nx run cli:test
   apisix:
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: docker-compose.yaml:docker-compose.ci.yaml
     strategy:
       fail-fast: false
       matrix:
         version:
-          - 3.2.2
-          - 3.3.0
-          - 3.4.0
-          - 3.5.0
-          - 3.6.0
-          - 3.7.0
           - 3.8.1
           - 3.9.1
           - 3.10.0
@@ -51,6 +29,9 @@ jobs:
           - 3.16.0
           - 3.17.0
           - 3.18.0
+          - 3.19.0
+          - 3.20.0
+          - 3.21.0
           - dev
     steps:
       - name: Determine APISIX image tag
@@ -63,31 +44,26 @@ jobs:
             echo "BACKEND_APISIX_IMAGE=${{ matrix.version }}-debian" >> $GITHUB_ENV
           fi
 
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Setup backend environment
       - name: Setup Apache APISIX
-        working-directory: ./libs/backend-apisix/e2e/assets
-        run: docker compose up -d; sleep 10
+        working-directory: ./e2e/apisix
+        run: |
+          docker compose up -d
+          http_address=$(docker compose port apisix_http 9180)
+          mtls_address=$(docker compose port apisix_mtls 9180)
+          no_stream_address=$(docker compose port apisix_no_stream 9180)
+          {
+            printf 'BACKEND_APISIX_SERVER=http://localhost:%s\n' "${http_address##*:}"
+            printf 'BACKEND_APISIX_MTLS_SERVER=https://localhost:%s\n' "${mtls_address##*:}"
+            printf 'BACKEND_APISIX_NO_STREAM_SERVER=http://localhost:%s\n' "${no_stream_address##*:}"
+          } >> "$GITHUB_ENV"
+          sleep 10
 
-      # Build and test ADC CLI
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: "lts/*"
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-      - name: Install dependencies
-        run: pnpm install
-
-      # Run E2E tests
-      - name: Run E2E tests
-        run: npx nx run backend-apisix:test
-
-      # Run the Rust port's E2E tests against the same live apisix instance
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-        with:
-          workspaces: rust -> target
+      # Run E2E tests against the live APISIX instances
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Run Rust E2E tests
-        working-directory: ./rust
         run: |
           rustup update stable
           rustup default stable
@@ -105,6 +81,9 @@ jobs:
           - 3.16.0
           - 3.17.0
           - 3.18.0
+          - 3.19.0
+          - 3.20.0
+          - 3.21.0
           - dev
     steps:
       - name: Determine APISIX image tag
@@ -117,45 +96,29 @@ jobs:
             echo "BACKEND_APISIX_IMAGE=${{ matrix.version }}-ubuntu" >> $GITHUB_ENV
           fi
 
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Setup backend environment
       - name: Setup Apache APISIX
-        working-directory: ./libs/backend-apisix-standalone/e2e/assets
+        working-directory: ./e2e/apisix-standalone
         run: docker compose up -d; sleep 10; docker ps -a
 
-      # Build and test ADC CLI
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: "lts/*"
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-      - name: Install dependencies
-        run: pnpm install
-
-      # Run E2E tests
-      - name: Run E2E tests
-        run: npx nx run backend-apisix-standalone:test
-
-      # Run the Rust port's E2E tests against the same live cluster. Each
-      # test function restarts every instance itself before it starts
-      # (see adc-backend-apisix-standalone's tests/common/mod.rs), so
-      # running after the TS suite here is safe — nothing from the TS
-      # suite's own state survives into the Rust tests.
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-        with:
-          workspaces: rust -> target
+      # Run E2E tests against the live cluster. Each test function
+      # restarts every instance itself before it starts (see
+      # adc-backend-apisix-standalone's tests/common/mod.rs).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Run Rust E2E tests
-        working-directory: ./rust
         run: |
           rustup update stable
           rustup default stable
           cargo test -p adc-backend-apisix-standalone -- --ignored --test-threads=1
+          cargo test -p adc-cli --test e2e_server_sync_apisix_standalone -- --ignored --test-threads=1
       # Only useful when the step above fails: a bare 404 from an admin API
       # request gives no clue why on its own — the container's own error
       # log does.
       - name: Dump APISIX standalone container logs
         if: failure()
-        working-directory: ./libs/backend-apisix-standalone/e2e/assets
+        working-directory: ./e2e/apisix-standalone
         run: docker compose logs --no-color
   api7:
     runs-on: ubuntu-latest
@@ -166,14 +129,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [3.5.5, 3.6.1, 3.7.8, 3.8.23, 3.9.19, 3.10.6, dev]
+        version: [3.8.25, 3.9.25, 3.10.11, dev]
     steps:
       - name: Determine API7 image and license
         run: |
+          echo "API7_IMAGE_TAG=${{ matrix.version }}" >> "$GITHUB_ENV"
           if [ "${{ matrix.version }}" = "dev" ]; then
             echo "BACKEND_API7_VERSION=999.999.999" >> $GITHUB_ENV
             echo "API7_DASHBOARD_IMAGE=ghcr.io/api7/api7-ee-3-integrated" >> $GITHUB_ENV
-            echo "API7_IMAGE_TAG=dev" >> $GITHUB_ENV
+            initial_password="Aa1!$(openssl rand -hex 24)"
+            printf '::add-mask::%s\n' "$initial_password"
+            printf 'API7_ADMIN_INITIAL_PASSWORD=%s\n' "$initial_password" >> "$GITHUB_ENV"
             {
               echo "BACKEND_API7_LICENSE<<EOLICENSE"
               echo "${{ secrets.BACKEND_API7_DEV_LICENSE }}"
@@ -182,7 +148,8 @@ jobs:
           else
             echo "BACKEND_API7_VERSION=${{ matrix.version }}" >> $GITHUB_ENV
             echo "API7_DASHBOARD_IMAGE=api7/api7-ee-3-integrated" >> $GITHUB_ENV
-            echo "API7_IMAGE_TAG=v${{ matrix.version }}" >> $GITHUB_ENV
+            # The pinned release images use their historical factory login.
+            printf 'API7_ADMIN_INITIAL_PASSWORD=admin\n' >> "$GITHUB_ENV"
             {
               echo "BACKEND_API7_LICENSE<<EOLICENSE"
               echo "${{ secrets.BACKEND_API7_LICENSE }}"
@@ -190,89 +157,26 @@ jobs:
             } >> $GITHUB_ENV
           fi
 
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-
-      - name: Login to GHCR
-        if: matrix.version == 'dev'
-        uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Build and test ADC CLI
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: "lts/*"
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-      - name: Install dependencies
-        run: pnpm install
-
-      # Run API7 E2E tests
-      - name: Run E2E tests
-        run: npx nx run backend-api7:test
-  api7-rust:
-    runs-on: ubuntu-latest
-    if: contains(github.event.pull_request.labels.*.name, 'test/api7') || github.event_name == 'push'
-    permissions:
-      contents: read
-      packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [3.5.5, 3.6.1, 3.7.8, 3.8.23, 3.9.19, 3.10.6, dev]
-    steps:
-      - name: Determine API7 image and license
-        run: |
-          if [ "${{ matrix.version }}" = "dev" ]; then
-            echo "BACKEND_API7_VERSION=999.999.999" >> $GITHUB_ENV
-            echo "API7_DASHBOARD_IMAGE=ghcr.io/api7/api7-ee-3-integrated" >> $GITHUB_ENV
-            echo "API7_IMAGE_TAG=dev" >> $GITHUB_ENV
-            {
-              echo "BACKEND_API7_LICENSE<<EOLICENSE"
-              echo "${{ secrets.BACKEND_API7_DEV_LICENSE }}"
-              echo "EOLICENSE"
-            } >> $GITHUB_ENV
-          else
-            echo "BACKEND_API7_VERSION=${{ matrix.version }}" >> $GITHUB_ENV
-            echo "API7_DASHBOARD_IMAGE=api7/api7-ee-3-integrated" >> $GITHUB_ENV
-            echo "API7_IMAGE_TAG=v${{ matrix.version }}" >> $GITHUB_ENV
-            {
-              echo "BACKEND_API7_LICENSE<<EOLICENSE"
-              echo "${{ secrets.BACKEND_API7_LICENSE }}"
-              echo "EOLICENSE"
-            } >> $GITHUB_ENV
-          fi
-
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Login to GHCR
         if: matrix.version == 'dev'
-        uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Runs on its own dashboard instance, independent of the `api7` job's
-      # (rather than reusing that job's live instance after the TS suite runs)
-      # — the Rust e2e suite's `common::client()` performs its own admin
-      # login / password rotation / license activation / token minting on
-      # first use (see adc-backend-api7's tests/common/mod.rs), which would
-      # collide with the TS suite doing the same dance against a shared
-      # instance.
       - name: Setup API7 Instance via Docker Compose
-        working-directory: ./libs/backend-api7/e2e/assets
+        working-directory: ./e2e/api7
         run: |
           if [ "${{ matrix.version }}" = "dev" ]; then docker compose pull; fi
           docker compose up -d
 
-      # Run the Rust port's E2E tests
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-        with:
-          workspaces: rust -> target
+      # Run E2E tests
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Each test file below is its own process with no state shared
       # between them, but they all talk to the one dashboard instance
       # started above — so the admin login / password rotation / license
@@ -280,14 +184,17 @@ jobs:
       # result is shared with every other test file as `TOKEN` (see
       # tests/e2e_init.rs), instead of each independently repeating it
       # against a dashboard the first one to run already mutated.
+      - name: Generate the Rust bootstrap password
+        run: |
+          rotated_password="Aa1!$(openssl rand -hex 24)"
+          printf '::add-mask::%s\n' "$rotated_password"
+          printf 'BACKEND_API7_ROTATED_ADMIN_PASSWORD=%s\n' "$rotated_password" >> "$GITHUB_ENV"
       - name: Bootstrap a shared API7 token
-        working-directory: ./rust
         run: |
           rustup update stable
           rustup default stable
           cargo test -p adc-backend-api7 --test e2e_init -- --ignored
       - name: Run Rust E2E tests
-        working-directory: ./rust
         run: |
           rustup update stable
           rustup default stable
@@ -297,5 +204,5 @@ jobs:
       # dashboard's own logs can actually explain.
       - name: Dump API7 dashboard logs
         if: failure()
-        working-directory: ./libs/backend-api7/e2e/assets
+        working-directory: ./e2e/api7
         run: docker compose logs --no-color

@@ -6,14 +6,15 @@ ADC is a command line utility that interfaces with API7 Enterprise and Apache AP
 
 The following backend types are supported in ADC:
 
-1. [API7 Enterprise](libs/backend-api7/README.md)
-2. [Apache APISIX](libs/backend-apisix/README.md)
+1. [API7 Enterprise](crates/adc-backend-api7/README.md)
+2. [Apache APISIX](crates/adc-backend-apisix/README.md)
+3. [Apache APISIX Standalone](crates/adc-backend-apisix-standalone/README.md)
 
 ## Supported Converters
 
 The following converters are supported to convert API specifications to ADC configuration:
 
-1. [OpenAPI Spec 3](libs/converter-openapi/README.md)
+1. [OpenAPI Spec 3](docs/reference/openapi-converter.md)
 
 ## Installation
 
@@ -26,6 +27,8 @@ curl -sL "https://run.api7.ai/adc/install" | sh
 Or, you can download the appropriate binary from the [releases page](https://github.com/api7/adc/releases):
 
 Pre-built binaries for `amd64` and `arm64` on Linux, Windows, and macOS are available now.
+
+The Docker images are published as `api7/adc:<version>`, also to `ghcr.io/api7/adc`. The Linux binaries require glibc 2.28 or newer. See [Workflows](.github/workflows/README.md) for the release details and [scripts](scripts/README.md) for the install script.
 
 ## Configure ADC
 
@@ -106,17 +109,13 @@ See the [`docs/`](docs/README.md) folder for the CLI command reference, configur
 
 ## Development
 
-To build ADC from source, [install Nx](https://nx.dev/getting-started/installation) and run:
+### Build
+
+ADC is built with Cargo:
 
 ```bash
-pnpm install
-nx build cli
-```
-
-To use the binary, run:
-
-```bash
-node dist/apps/cli/main.cjs -h
+cargo build --release -p adc-cli
+./target/release/adc -h
 ```
 
 ## License

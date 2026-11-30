@@ -1,4 +1,0 @@
-{
-  "local": { "consumers": [{ "username": "alice", "plugins": {} }] },
-  "remote": {}
-}

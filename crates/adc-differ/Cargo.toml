@@ -1,0 +1,13 @@
+[package]
+name = "adc-differ"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+adc-sdk = { path = "../adc-sdk" }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
