@@ -9,6 +9,7 @@ pub mod error;
 pub mod labels;
 pub mod leader;
 pub mod merge;
+pub mod provider;
 pub mod quarantine;
 pub mod reconcile;
 pub mod status;

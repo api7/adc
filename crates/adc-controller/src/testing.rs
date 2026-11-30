@@ -12,6 +12,7 @@ use adc_sdk::{
 use async_trait::async_trait;
 use semver::Version;
 
+use crate::backends::{SecretData, SecretSource};
 use crate::merge;
 
 pub type ValidateFn = Box<dyn FnMut(&[Event]) -> Result<BackendValidateResult, BackendError> + Send>;
@@ -174,5 +175,30 @@ impl Backend for Scripted {
     async fn validate(&self, events: &[Event]) -> Result<BackendValidateResult, BackendError> {
         self.validated.lock().unwrap().push(events.to_vec());
         (self.validate_fn.lock().unwrap())(events)
+    }
+}
+
+/// Secrets held in memory, replaceable between calls to model rotation.
+#[derive(Default)]
+pub struct MemorySecrets {
+    items: Mutex<HashMap<(String, String), SecretData>>,
+}
+
+impl MemorySecrets {
+    pub fn set(&self, namespace: &str, name: &str, version: &str, entries: &[(&str, &str)]) {
+        self.items.lock().unwrap().insert(
+            (namespace.into(), name.into()),
+            SecretData {
+                resource_version: version.into(),
+                data: entries.iter().map(|(k, v)| (k.to_string(), v.as_bytes().to_vec())).collect(),
+            },
+        );
+    }
+}
+
+#[async_trait]
+impl SecretSource for MemorySecrets {
+    async fn get(&self, namespace: &str, name: &str) -> Result<Option<SecretData>, String> {
+        Ok(self.items.lock().unwrap().get(&(namespace.to_string(), name.to_string())).cloned())
     }
 }
