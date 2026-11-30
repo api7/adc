@@ -40,6 +40,7 @@ fn controller_startup_errors_follow_the_log_format() {
         .env("KUBECONFIG", home.join("missing"))
         .env("HOME", &home)
         .env_remove("KUBERNETES_SERVICE_HOST")
+        .env("RUST_LOG", "info")
         .output()
         .expect("failed to run the adc binary");
     assert_eq!(output.status.code(), Some(1));
