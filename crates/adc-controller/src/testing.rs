@@ -20,6 +20,7 @@ pub type SyncFn = Box<dyn FnMut(&[Event]) -> Result<Vec<BackendSyncResult>, Back
 pub struct Scripted {
     pub version: Version,
     pub remote: Mutex<Configuration>,
+    pub dump_error: Mutex<Option<String>>,
     pub validate_fn: Mutex<ValidateFn>,
     pub sync_fn: Mutex<SyncFn>,
     pub validated: Mutex<Vec<Vec<Event>>>,
@@ -31,6 +32,7 @@ impl Scripted {
         Self {
             version: Version::new(3, 17, 0),
             remote: Mutex::new(Configuration::default()),
+            dump_error: Mutex::new(None),
             validate_fn: Mutex::new(Box::new(|_| Ok(valid()))),
             sync_fn: Mutex::new(Box::new(|events| Ok(all_ok(events)))),
             validated: Mutex::default(),
@@ -126,6 +128,9 @@ impl Backend for Scripted {
         Ok(DefaultValue::default())
     }
     async fn dump(&self) -> Result<Configuration, BackendError> {
+        if let Some(message) = self.dump_error.lock().unwrap().clone() {
+            return Err(BackendError::Transport(message));
+        }
         Ok(self.remote.lock().unwrap().clone())
     }
     async fn sync(&self, events: Vec<Event>, _opts: BackendSyncOptions) -> Result<Vec<BackendSyncResult>, BackendError> {

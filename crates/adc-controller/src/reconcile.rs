@@ -40,7 +40,14 @@ pub struct Ctx {
 /// Remembers the last merged configuration that reached the gateway.
 #[derive(Default)]
 pub struct PassState {
-    last_synced: Option<String>,
+    /// Digest of the last pushed configuration and fingerprint of the
+    /// quarantine it ended with.
+    last_synced: Option<(String, String)>,
+}
+
+/// Changes when a quarantine entry is added, removed or altered.
+fn fingerprint(quarantine: &Quarantine) -> String {
+    value_hash(&serde_json::to_value(quarantine.to_status()).unwrap_or_default())
 }
 
 pub struct PassReport {
@@ -95,11 +102,15 @@ pub async fn pass(
         None
     } else {
         let hash = digest(&merged.merged);
-        if !force && state.last_synced.as_ref() == Some(&hash) {
+        let marker = (hash, fingerprint(&held));
+        if !force && state.last_synced.as_ref() == Some(&marker) {
             Some(Outcome::Synced { quarantine: held })
         } else {
             let outcome = run_pass(ctx.backend.as_ref(), ctx.kind, &merged.merged, &ctx.selector, held).await?;
-            state.last_synced = matches!(outcome, Outcome::Synced { .. } | Outcome::Skipped { .. }).then_some(hash);
+            state.last_synced = match &outcome {
+                Outcome::Synced { quarantine } | Outcome::Skipped { quarantine } => Some((marker.0, fingerprint(quarantine))),
+                Outcome::Rejected { .. } => None,
+            };
             pushed = matches!(outcome, Outcome::Synced { .. });
             Some(outcome)
         }
@@ -402,6 +413,26 @@ mod tests {
         assert!(second.statuses.is_empty(), "nothing changed, so nothing to write");
         let batches = backend.pushed_names();
         assert!(batches.iter().all(|b| !b.contains(&"bad".to_string())));
+    }
+
+    #[tokio::test]
+    async fn pass_retries_when_a_quarantine_entry_is_removed_from_the_status() {
+        let scripted = Scripted::new();
+        scripted.on_validate(|events| Ok(invalid_for(events, &["bad"])));
+        let (backend, ctx) = setup(scripted, BackendKind::ApisixStandalone);
+        let mut cr = make("a", 1, &service_yaml(&["good", "bad"]));
+        let mut state = PassState::default();
+        let first = pass(&ctx, arcs(std::slice::from_ref(&cr)), &mut state, false).await.unwrap();
+        let mut status = first.statuses[0].1.clone();
+        cr.status = Some(status.clone());
+        let unchanged = pass(&ctx, arcs(std::slice::from_ref(&cr)), &mut state, false).await.unwrap();
+        assert!(!unchanged.pushed);
+
+        status.quarantined.clear();
+        cr.status = Some(status);
+        let before = backend.validated.lock().unwrap().len();
+        pass(&ctx, arcs(&[cr]), &mut state, false).await.unwrap();
+        assert!(backend.validated.lock().unwrap().len() > before, "the removed entry must be tried again");
     }
 
     #[tokio::test]

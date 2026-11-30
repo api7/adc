@@ -60,15 +60,15 @@ pub struct BackendArgs {
 
     /// path to the CA certificate used to verify the backend
     #[arg(long = "ca-cert-file", env = "ADC_CA_CERT_FILE", value_parser = read_file_bytes)]
-    pub ca_cert_pem: Option<Vec<u8>>,
+    pub ca_cert_pem: Option<FileBytes>,
 
     /// path to the mutual TLS client certificate
     #[arg(long = "tls-client-cert-file", env = "ADC_TLS_CLIENT_CERT_FILE", value_parser = read_file_bytes, requires = "tls_client_key_pem")]
-    pub tls_client_cert_pem: Option<Vec<u8>>,
+    pub tls_client_cert_pem: Option<FileBytes>,
 
     /// path to the mutual TLS client key
     #[arg(long = "tls-client-key-file", env = "ADC_TLS_CLIENT_KEY_FILE", value_parser = read_file_bytes, requires = "tls_client_cert_pem")]
-    pub tls_client_key_pem: Option<Vec<u8>>,
+    pub tls_client_key_pem: Option<FileBytes>,
 
     /// disable verification of the backend TLS certificate
     #[arg(long, env = "ADC_TLS_SKIP_VERIFY")]
@@ -101,7 +101,7 @@ pub struct RunArgs {
     pub debounce: Duration,
 
     /// interval of the periodic full sync
-    #[arg(long, default_value = "10m", value_parser = parse_timeout)]
+    #[arg(long, default_value = "10m", value_parser = parse_positive)]
     pub resync_interval: Duration,
 }
 
@@ -109,8 +109,21 @@ fn parse_timeout(raw: &str) -> Result<Duration, String> {
     humantime::parse_duration(raw).map_err(|e| e.to_string())
 }
 
-fn read_file_bytes(raw: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(raw).map_err(|e| format!("{raw}: {e}"))
+/// The content of one file. A newtype, because clap treats a `Vec` field as
+/// a list of values rather than one parsed value.
+#[derive(Debug, Clone)]
+pub struct FileBytes(pub Vec<u8>);
+
+fn read_file_bytes(raw: &str) -> Result<FileBytes, String> {
+    std::fs::read(raw).map(FileBytes).map_err(|e| format!("{raw}: {e}"))
+}
+
+fn parse_positive(raw: &str) -> Result<Duration, String> {
+    let duration = parse_timeout(raw)?;
+    if duration.is_zero() {
+        return Err("must be greater than zero".to_string());
+    }
+    Ok(duration)
 }
 
 /// The `ADCConfig` CRD rendered as YAML.
@@ -133,6 +146,33 @@ mod tests {
     #[test]
     fn run_requires_a_label_selector() {
         let result = Wrapper::try_parse_from(["x", "--lease-namespace", "ns", "--token", "t"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn tls_files_parse_as_one_buffer_each() {
+        let dir = std::env::temp_dir().join(format!("adc-controller-tls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ca = dir.join("ca.pem");
+        std::fs::write(&ca, b"pem bytes").unwrap();
+        let parsed = Wrapper::try_parse_from([
+            "x",
+            "--lease-namespace",
+            "ns",
+            "--label-selector",
+            "a=b",
+            "--ca-cert-file",
+            ca.to_str().unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(parsed.run.backend.ca_cert_pem.map(|f| f.0), Some(b"pem bytes".to_vec()));
+    }
+
+    #[test]
+    fn resync_interval_must_be_positive() {
+        let result = Wrapper::try_parse_from([
+            "x", "--lease-namespace", "ns", "--label-selector", "a=b", "--resync-interval", "0s",
+        ]);
         assert!(result.is_err());
     }
 

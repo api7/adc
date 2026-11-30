@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use adc_controller::args::{BackendArgs, BackendKind};
-use adc_controller::backend::build_backend;
+use adc_controller::backend::{build_backend, managed_labels};
 use adc_controller::crd::ADCConfigSpec;
 use adc_controller::merge;
 use adc_controller::quarantine::Quarantine;
@@ -40,7 +40,7 @@ pub fn selector() -> HashMap<String, String> {
 }
 
 pub fn desired(yaml: &str) -> Configuration {
-    let labels = HashMap::from([(SELECTOR.0.to_string(), SELECTOR.1.to_string())]);
+    let labels = managed_labels(&selector());
     merge::parse(&ADCConfigSpec { config: Some(yaml.into()), config_object: None }, &labels).unwrap()
 }
 
@@ -110,4 +110,22 @@ pub async fn push_foreign(backend: &dyn Backend, kind: BackendKind, yaml: &str) 
 /// Removes everything on the gateway, labeled or not.
 pub async fn wipe(backend: &dyn Backend, kind: BackendKind) {
     run_pass(backend, kind, &Configuration::default(), &HashMap::new(), Quarantine::default()).await.unwrap();
+}
+
+/// An apisix backend with no label filter, to see what the controller left
+/// on the gateway regardless of labels.
+pub fn unfiltered_apisix(server: &str) -> Box<dyn Backend> {
+    let client = adc_backend_core::HttpClient::new(adc_backend_core::HttpClientConfig {
+        server: server.into(),
+        token: TOKEN.into(),
+        timeout: Some(Duration::from_secs(10)),
+        tls: Default::default(),
+    })
+    .unwrap();
+    let filter = adc_backend_core::ResourceFilter {
+        include: Default::default(),
+        exclude: Default::default(),
+        label_selector: Default::default(),
+    };
+    Box::new(adc_backend_apisix::Backend::new(client, filter, 10))
 }

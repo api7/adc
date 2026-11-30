@@ -36,7 +36,10 @@ pub fn stamp(config: &mut Value, labels: &HashMap<String, String>) {
 
 fn set(resource: &mut Value, labels: &HashMap<String, String>) {
     let Value::Object(map) = resource else { return };
-    let entry = map.entry("labels").or_insert_with(|| Value::Object(Map::new()));
+    let entry = map.entry("labels").or_insert(Value::Null);
+    if entry.is_null() {
+        *entry = Value::Object(Map::new());
+    }
     if let Value::Object(existing) = entry {
         for (key, value) in labels {
             existing.insert(key.clone(), Value::String(value.clone()));
@@ -59,6 +62,13 @@ mod tests {
         stamp(&mut config, &labels);
         assert_eq!(config["services"][0]["labels"], json!({"keep": "1", "team": "a"}));
         assert_eq!(config["services"][0]["routes"][0]["labels"], json!({"team": "a"}));
+    }
+
+    #[test]
+    fn stamp_replaces_a_null_labels_value() {
+        let mut config = json!({"services": [{"name": "s", "labels": null}]});
+        stamp(&mut config, &HashMap::from([("team".to_string(), "a".to_string())]));
+        assert_eq!(config["services"][0]["labels"], json!({"team": "a"}));
     }
 
     #[test]

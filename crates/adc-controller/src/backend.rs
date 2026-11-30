@@ -40,9 +40,9 @@ pub fn label_selector(args: &BackendArgs) -> Result<HashMap<String, String>, Con
 
 fn tls_config(args: &BackendArgs) -> TlsConfig {
     TlsConfig {
-        ca_cert_pem: args.ca_cert_pem.clone(),
-        client_cert_pem: args.tls_client_cert_pem.clone(),
-        client_key_pem: args.tls_client_key_pem.clone(),
+        ca_cert_pem: args.ca_cert_pem.as_ref().map(|f| f.0.clone()),
+        client_cert_pem: args.tls_client_cert_pem.as_ref().map(|f| f.0.clone()),
+        client_key_pem: args.tls_client_key_pem.as_ref().map(|f| f.0.clone()),
         skip_verify: args.tls_skip_verify,
     }
 }

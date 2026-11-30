@@ -48,7 +48,10 @@ pub async fn run_pass(
     let mut pushed_any = false;
 
     for _ in 0..MAX_ROUNDS {
-        let mut remote = backend.dump().await?;
+        let mut remote = match backend.dump().await {
+            Ok(remote) => remote,
+            Err(error) => return Ok(Outcome::Rejected { message: error.to_string(), quarantine }),
+        };
         filter_configuration_by_labels(&mut remote, selector);
         let remote = FlatConfiguration::from(remote);
         let events = DifferV4::diff(&local, &remote, Some(&default_value));
@@ -125,7 +128,7 @@ async fn dry_run(
         }
         let result = match backend.validate(&filtered).await {
             Err(BackendError::Unsupported(_)) => return Ok(Ok(filtered)),
-            Err(error) => return Err(error),
+            Err(error) => return Ok(Err(error.to_string())),
             Ok(result) => result,
         };
         if result.success {
@@ -192,6 +195,30 @@ mod tests {
         let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
         let Outcome::Rejected { quarantine, .. } = outcome else { panic!("{outcome:?}") };
         assert_eq!(quarantine.entries().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_validate_failure_after_quarantining_keeps_the_quarantine() {
+        let backend = Scripted::new();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        backend.on_validate(move |events| {
+            if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                Ok(invalid_for(events, &["bad"]))
+            } else {
+                Err(BackendError::Transport("down".into()))
+            }
+        });
+        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["good", "bad"]), Quarantine::default()).await;
+        let Outcome::Rejected { quarantine, .. } = outcome else { panic!("{outcome:?}") };
+        assert_eq!(quarantine.entries().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dump_failure_is_a_rejection_not_an_error() {
+        let backend = Scripted::new();
+        *backend.dump_error.lock().unwrap() = Some("down".into());
+        let outcome = run(&backend, BackendKind::Apisix, &service_yaml(&["a"]), Quarantine::default()).await;
+        assert!(matches!(outcome, Outcome::Rejected { .. }), "{outcome:?}");
     }
 
     #[tokio::test]
