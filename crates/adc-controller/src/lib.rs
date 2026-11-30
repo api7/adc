@@ -7,6 +7,7 @@ pub mod crd;
 pub mod error;
 pub mod labels;
 pub mod merge;
+pub mod quarantine;
 
 pub use args::{ControllerCommand, RunArgs};
 pub use error::ControllerError;
