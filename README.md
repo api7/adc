@@ -28,7 +28,7 @@ Or, you can download the appropriate binary from the [releases page](https://git
 
 Pre-built binaries for `amd64` and `arm64` on Linux, Windows, and macOS are available now.
 
-The Docker images are published as `api7/adc:<version>`, also to `ghcr.io/api7/adc`. The Linux binaries require glibc 2.28 or newer. See [Workflows](.github/workflows/README.md) for the release details and [scripts](scripts/README.md) for the install script.
+The Docker images are published as `api7/adc:<version>`, also to `ghcr.io/api7/adc`. The Linux binaries are statically linked and run on any Linux distribution. See [Workflows](.github/workflows/README.md) for the release details and [scripts](scripts/README.md) for the install script.
 
 ## Configure ADC
 

@@ -1,4 +1,4 @@
-FROM rust:1-trixie AS builder
+FROM rust:1-alpine AS builder
 
 WORKDIR /build
 
@@ -7,7 +7,7 @@ COPY crates ./crates
 
 RUN cargo build --release --locked -p adc-cli
 
-FROM gcr.io/distroless/cc-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 
 COPY --from=builder /build/target/release/adc /adc
 
