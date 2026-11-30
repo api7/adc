@@ -1,0 +1,108 @@
+name: Controller Kind Smoke Test
+permissions:
+  contents: read
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - crates/adc-controller/**
+      - crates/adc-cli/**
+      - .github/workflows/controller-kind.yaml
+  workflow_dispatch:
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    env:
+      ADC_TOKEN: edd1c9f034335f136f87ad84b625c8f1
+      BACKEND_APISIX_IMAGE: 3.17.0-ubuntu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust toolchain
+        run: |
+          rustup update stable
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build adc
+        run: cargo build -p adc-cli
+
+      - name: Create a kind cluster
+        run: kind create cluster --wait 120s
+
+      - name: Install the CRD
+        run: |
+          ./target/debug/adc controller crd | kubectl apply -f -
+          kubectl wait --for=condition=Established crd/adcconfigs.adc.api7.ai --timeout=60s
+
+      - name: Start a standalone gateway
+        working-directory: ./e2e/apisix-standalone
+        run: |
+          docker compose up -d apisix_1
+          for _ in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs || true)
+            [ "$code" = 200 ] && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Start the controller
+        run: |
+          ./target/debug/adc controller run \
+            --backend apisix-standalone \
+            --server http://127.0.0.1:19180 \
+            --label-selector e2e=controller \
+            --lease-namespace default \
+            --debounce 1s > controller.log 2>&1 &
+          echo $! > controller.pid
+
+      - name: A config is synced to the gateway
+        run: |
+          kubectl apply -f - <<'YAML'
+          apiVersion: adc.api7.ai/v1alpha1
+          kind: ADCConfig
+          metadata:
+            name: first
+          spec:
+            config: |
+              services:
+                - name: smoke
+                  upstream:
+                    nodes:
+                      - host: 127.0.0.1
+                        port: 80
+                        weight: 1
+          YAML
+          kubectl wait --for=condition=Synced adcconfig/first --timeout=90s
+          curl -s -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs | grep -q '"name":"smoke"'
+
+      - name: A conflicting config is reported and does not break the first
+        run: |
+          kubectl apply -f - <<'YAML'
+          apiVersion: adc.api7.ai/v1alpha1
+          kind: ADCConfig
+          metadata:
+            name: second
+          spec:
+            configObject:
+              services:
+                - name: smoke
+                  upstream:
+                    nodes:
+                      - host: 127.0.0.1
+                        port: 8080
+                        weight: 1
+          YAML
+          kubectl wait --for=condition=Degraded=True adcconfig/second --timeout=90s
+          test "$(kubectl get adcconfig second -o jsonpath='{.status.conditions[?(@.type=="Degraded")].reason}')" = Conflict
+          kubectl wait --for=condition=Synced adcconfig/first --timeout=30s
+
+      - name: Show the controller log
+        if: always()
+        run: cat controller.log || true
+
+      - name: Stop the controller
+        if: always()
+        run: kill "$(cat controller.pid)" || true

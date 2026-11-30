@@ -38,6 +38,14 @@ pub fn label_selector(args: &BackendArgs) -> Result<HashMap<String, String>, Con
     Ok(selector)
 }
 
+/// The labels written onto every merged resource: the user selector plus the
+/// marker the other ADC commands put on what they manage.
+pub fn managed_labels(selector: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut labels = selector.clone();
+    labels.insert(MANAGED_BY_KEY.to_string(), "adc".to_string());
+    labels
+}
+
 pub fn build_backend(args: &BackendArgs) -> Result<Box<dyn Backend>, ControllerError> {
     let label_selector = label_selector(args)?;
     let token = args
@@ -179,6 +187,15 @@ mod tests {
     #[test]
     fn label_selector_rejects_managed_by_key() {
         assert!(label_selector(&args(&["managed-by=adc"])).is_err());
+    }
+
+    #[test]
+    fn managed_labels_adds_the_marker_without_touching_the_selector() {
+        let selector = HashMap::from([("a".to_string(), "b".to_string())]);
+        let labels = managed_labels(&selector);
+        assert_eq!(labels.get("a").map(String::as_str), Some("b"));
+        assert_eq!(labels.get("managed-by").map(String::as_str), Some("adc"));
+        assert!(!selector.contains_key("managed-by"));
     }
 
     #[test]

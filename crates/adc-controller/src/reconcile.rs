@@ -143,7 +143,7 @@ async fn shutdown_signal() {
 }
 
 pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
-    let labels = backend::label_selector(&args.backend)?;
+    let labels = backend::managed_labels(&backend::label_selector(&args.backend)?);
     let gateway: Arc<dyn Backend> = Arc::from(backend::build_backend(&args.backend)?);
     backend::check_version(gateway.as_ref(), args.backend.backend).await?;
     let ctx = Ctx { backend: gateway, kind: args.backend.backend, labels };
