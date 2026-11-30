@@ -2,6 +2,7 @@
 //! pushes the result to a gateway backend.
 
 pub mod args;
+pub mod backends;
 pub mod backend;
 pub mod crd;
 pub mod error;

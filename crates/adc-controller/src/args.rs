@@ -144,7 +144,7 @@ pub struct RunArgs {
     pub resync_interval: Duration,
 }
 
-fn parse_timeout(raw: &str) -> Result<Duration, String> {
+pub(crate) fn parse_timeout(raw: &str) -> Result<Duration, String> {
     humantime::parse_duration(raw).map_err(|e| e.to_string())
 }
 
