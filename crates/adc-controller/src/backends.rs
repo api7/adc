@@ -84,30 +84,33 @@ async fn value_of(
     what: &str,
     namespace: &str,
     secrets: &dyn SecretSource,
-    versions: &mut BTreeMap<String, String>,
+    fetched: &mut BTreeMap<String, SecretData>,
 ) -> Result<Vec<u8>, BackendProblem> {
     match (&value.value, &value.secret_key_ref) {
         (Some(inline), None) => Ok(inline.as_bytes().to_vec()),
         (None, Some(reference)) => {
-            let secret = secrets
-                .get(namespace, &reference.name)
-                .await
-                .map_err(|error| {
-                    BackendProblem::new("SecretInvalid", format!("failed to read the Secret {}: {error}", reference.name))
-                })?
-                .ok_or_else(|| {
-                    BackendProblem::new(
-                        "SecretNotFound",
-                        format!("the Secret {namespace}/{} for {what} does not exist", reference.name),
-                    )
-                })?;
-            let bytes = secret.data.get(&reference.key).ok_or_else(|| {
+            // Each Secret is read once per resolve, so every key comes from one version.
+            if !fetched.contains_key(&reference.name) {
+                let secret = secrets
+                    .get(namespace, &reference.name)
+                    .await
+                    .map_err(|error| {
+                        BackendProblem::new("SecretInvalid", format!("failed to read the Secret {}: {error}", reference.name))
+                    })?
+                    .ok_or_else(|| {
+                        BackendProblem::new(
+                            "SecretNotFound",
+                            format!("the Secret {namespace}/{} for {what} does not exist", reference.name),
+                        )
+                    })?;
+                fetched.insert(reference.name.clone(), secret);
+            }
+            let bytes = fetched[&reference.name].data.get(&reference.key).ok_or_else(|| {
                 BackendProblem::new(
                     "SecretInvalid",
                     format!("the Secret {namespace}/{} has no key \"{}\" for {what}", reference.name, reference.key),
                 )
             })?;
-            versions.insert(reference.name.clone(), secret.resource_version);
             Ok(bytes.clone())
         }
         _ => Err(BackendProblem::new("InvalidSpec", format!("{what} must set exactly one of value and secretKeyRef"))),
@@ -119,8 +122,8 @@ pub async fn resolve(
     namespace: &str,
     secrets: &dyn SecretSource,
 ) -> Result<Resolved, BackendProblem> {
-    let mut versions = BTreeMap::new();
-    let token = value_of(&spec.token, "the token", namespace, secrets, &mut versions).await?;
+    let mut fetched = BTreeMap::new();
+    let token = value_of(&spec.token, "the token", namespace, secrets, &mut fetched).await?;
     let token = String::from_utf8(token)
         .map_err(|_| BackendProblem::new("SecretInvalid", "the token is not valid UTF-8"))?
         .trim()
@@ -128,15 +131,15 @@ pub async fn resolve(
     let tls = spec.tls.clone().unwrap_or_default();
     let mut resolved = Resolved { token, ..Default::default() };
     if let Some(ca) = &tls.ca {
-        resolved.ca = Some(value_of(ca, "the CA certificate", namespace, secrets, &mut versions).await?);
+        resolved.ca = Some(value_of(ca, "the CA certificate", namespace, secrets, &mut fetched).await?);
     }
     if let Some(cert) = &tls.client_cert {
-        resolved.client_cert = Some(value_of(cert, "the client certificate", namespace, secrets, &mut versions).await?);
+        resolved.client_cert = Some(value_of(cert, "the client certificate", namespace, secrets, &mut fetched).await?);
     }
     if let Some(key) = &tls.client_key {
-        resolved.client_key = Some(value_of(key, "the client key", namespace, secrets, &mut versions).await?);
+        resolved.client_key = Some(value_of(key, "the client key", namespace, secrets, &mut fetched).await?);
     }
-    resolved.versions = versions;
+    resolved.versions = fetched.into_iter().map(|(name, secret)| (name, secret.resource_version)).collect();
     Ok(resolved)
 }
 
@@ -275,6 +278,32 @@ mod tests {
         async fn get(&self, namespace: &str, name: &str) -> Result<Option<SecretData>, String> {
             Ok(self.items.lock().unwrap().get(&(namespace.to_string(), name.to_string())).cloned())
         }
+    }
+
+    struct Counting {
+        inner: Secrets,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl SecretSource for Counting {
+        async fn get(&self, namespace: &str, name: &str) -> Result<Option<SecretData>, String> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.get(namespace, name).await
+        }
+    }
+
+    #[tokio::test]
+    async fn one_secret_is_read_once_so_every_key_comes_from_one_version() {
+        let secrets = Counting {
+            inner: Secrets::with("ns", "s", "7", &[("token", "t"), ("ca", "c")]),
+            reads: Default::default(),
+        };
+        let yaml = "type: apisix\nservers: [http://gw:9180]\ntoken: {secretKeyRef: {name: s, key: token}}\ntls: {ca: {secretKeyRef: {name: s, key: ca}}}\n";
+        let resolved = resolve(&spec(yaml), "ns", &secrets).await.unwrap();
+        assert_eq!(resolved.token, "t");
+        assert_eq!(resolved.ca.as_deref(), Some(b"c".as_slice()));
+        assert_eq!(secrets.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     struct NoSecrets;

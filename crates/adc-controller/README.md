@@ -53,7 +53,6 @@ metadata: { name: prod, namespace: team-a }
 spec:
   type: apisix              # apisix | api7ee | apisix-standalone
   servers: [http://apisix-admin:9180]
-  gatewayGroup: default     # api7ee only
   token:                    # exactly one of value and secretKeyRef
     secretKeyRef: { name: prod-token, key: token }
   tls:
@@ -224,5 +223,5 @@ The e2e tests also cover two backends sharing one gateway. The `controller-kind`
 - Changing `src/crd.rs` changes the CRDs. Re-apply both, the API server keeps the old schema otherwise.
 - Backends that share a gateway keep their services, ssls, consumers and consumer groups apart, but global rules and plugin metadata have no labels and are managed as a whole, so each backend deletes the ones the other pushed. Do not use global rules or plugin metadata from two backends on one gateway.
 - A config that sets no labels still gets the selector labels, so a resource written by hand on the gateway with the same labels is treated as managed.
-- An inline `value` credential is visible to everyone who can read the `ADCBackend`. A rotated Secret takes effect on the next pass, not immediately.
+- An inline `value` credential is stored unencrypted in etcd and is visible to everyone who can read the `ADCBackend`. A rotated Secret takes effect on the next pass, not immediately.
 - Only the namespaced `ADCBackend` exists. A config cannot reference a backend of another namespace.

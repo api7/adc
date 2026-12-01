@@ -37,6 +37,7 @@ pub type Builder =
     Arc<dyn Fn(&ADCBackendSpec, &str, &str, &Resolved) -> Result<Box<dyn Backend>, BackendProblem> + Send + Sync>;
 
 struct Cached {
+    uid: Option<String>,
     generation: Option<i64>,
     versions: BTreeMap<String, String>,
     target: Target,
@@ -68,8 +69,10 @@ impl TargetProvider for KubeTargets {
         let resolved = backends::resolve(&backend.spec, &namespace, self.secrets.as_ref()).await?;
         let key = format!("{namespace}/{name}");
         let generation = backend.metadata.generation;
+        let uid = backend.metadata.uid.clone();
 
         if let Some(cached) = self.cache.lock().unwrap().get(&key)
+            && cached.uid == uid
             && cached.generation == generation
             && cached.versions == resolved.versions
         {
@@ -92,7 +95,7 @@ impl TargetProvider for KubeTargets {
         self.cache
             .lock()
             .unwrap()
-            .insert(key, Cached { generation, versions: resolved.versions, target: target.clone() });
+            .insert(key, Cached { uid, generation, versions: resolved.versions, target: target.clone() });
         Ok(target)
     }
 }
@@ -189,6 +192,18 @@ mod tests {
         targets.target(&backend("b", 1, FROM_SECRET)).await.unwrap();
         secrets.set("ns", "tok", "2", &[("token", "b")]);
         targets.target(&backend("b", 1, FROM_SECRET)).await.unwrap();
+        assert_eq!(builds.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_recreated_backend_rebuilds_even_with_the_same_generation() {
+        let (targets, builds) = provider(Arc::new(MemorySecrets::default()), Version::new(3, 17, 0));
+        let mut old = backend("b", 1, INLINE);
+        old.metadata.uid = Some("uid-1".into());
+        let mut new = backend("b", 1, INLINE);
+        new.metadata.uid = Some("uid-2".into());
+        targets.target(&old).await.unwrap();
+        targets.target(&new).await.unwrap();
         assert_eq!(builds.load(Ordering::SeqCst), 2);
     }
 

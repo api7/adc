@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use adc_sdk::BackendError;
+use adc_sdk::{Backend, BackendError};
 use futures::StreamExt;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use kube::api::{Patch, PatchParams};
@@ -59,6 +59,9 @@ pub struct PassState {
     /// Digest of the last pushed configuration and fingerprint of the
     /// quarantine it ended with.
     last_synced: Option<(String, String)>,
+    /// The gateway client `last_synced` was pushed through. Held so its
+    /// address cannot be reused by a different client.
+    synced_to: Option<Arc<dyn Backend>>,
 }
 
 /// Changes when a quarantine entry is added, removed or altered.
@@ -139,6 +142,12 @@ async fn sync_group(
                 with.name
             );
         }
+    }
+
+    // A new client means a changed target, so nothing counts as synced yet.
+    if !state.synced_to.as_ref().is_some_and(|synced| Arc::ptr_eq(synced, &target.backend)) {
+        state.last_synced = None;
+        state.synced_to = Some(target.backend.clone());
     }
 
     // A quarantine only describes the backend it was computed for.
@@ -794,6 +803,22 @@ mod tests {
         assert_eq!(cond(status_of(&report, "c1"), "ResolvedRefs"), "True");
         assert_eq!(status_of(&report, "c1").backend_ref.as_deref(), Some("a"));
         assert_eq!(status_of(&report, "c2").backend_ref.as_deref(), Some("b"));
+    }
+
+    #[tokio::test]
+    async fn a_new_target_for_the_same_group_receives_the_configuration() {
+        let first = Arc::new(Scripted::new());
+        let second = Arc::new(Scripted::new());
+        let targets = Arc::new(ScriptedTargets::default());
+        let ctx = Ctx { targets: targets.clone() };
+        let crs = [make_ref("c", 1, &service_yaml(&["x"]), Some("a"))];
+        let mut states = States::new();
+        targets.add("a", first.clone(), BackendType::Apisix);
+        pass(&ctx, arcs(&crs), vec![be("a")], &mut states, &Force::None).await.unwrap();
+        targets.add("a", second.clone(), BackendType::Apisix);
+        pass(&ctx, arcs(&crs), vec![be("a")], &mut states, &Force::None).await.unwrap();
+        assert_eq!(first.pushed_names().len(), 1);
+        assert_eq!(second.pushed_names(), vec![vec!["x".to_string()]]);
     }
 
     #[tokio::test]

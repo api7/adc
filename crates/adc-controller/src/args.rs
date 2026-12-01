@@ -124,7 +124,8 @@ mod tests {
 
     #[test]
     fn lease_namespace_is_still_required() {
-        let parsed = Wrapper::try_parse_from(["x"]).unwrap();
+        let mut parsed = Wrapper::try_parse_from(["x"]).unwrap();
+        parsed.run.lease_namespace = None;
         assert!(parsed.run.lease_namespace().is_err());
         let parsed = Wrapper::try_parse_from(["x", "--lease-namespace", "ns"]).unwrap();
         assert_eq!(parsed.run.lease_namespace().unwrap(), "ns");

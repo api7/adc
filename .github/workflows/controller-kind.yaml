@@ -179,7 +179,8 @@ jobs:
           YAML
           kubectl wait --for=condition=ResolvedRefs=False adcconfig/orphan --timeout=90s
           test "$(kubectl get adcconfig orphan -o jsonpath='{.status.conditions[?(@.type=="ResolvedRefs")].reason}')" = NoBackendRef
-          ! curl -s -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs | grep -q '"name":"orphan"'
+          configs=$(curl -fsS -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs)
+          ! grep -q '"name":"orphan"' <<< "$configs"
 
       - name: Show the controller log
         if: always()
