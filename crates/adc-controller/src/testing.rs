@@ -99,7 +99,7 @@ pub fn invalid_for(events: &[Event], bad: &[&str]) -> BackendValidateResult {
     }
 }
 
-/// Collects what the controller logs while the guard is alive. Meant for
+/// Collects what the controller logs on the current thread. Meant for
 /// single threaded test runtimes, where a task never leaves the thread.
 #[derive(Clone, Default)]
 pub struct LogBuffer(std::sync::Arc<Mutex<Vec<u8>>>);
@@ -110,9 +110,20 @@ impl LogBuffer {
     }
 }
 
-impl std::io::Write for LogBuffer {
+thread_local! {
+    static CURRENT: std::cell::RefCell<Option<LogBuffer>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Writes each line into the buffer of the thread that logged it.
+struct ThreadWriter;
+
+impl std::io::Write for ThreadWriter {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        CURRENT.with(|current| {
+            if let Some(buffer) = current.borrow().as_ref() {
+                buffer.0.lock().unwrap().extend_from_slice(bytes);
+            }
+        });
         Ok(bytes.len())
     }
 
@@ -121,16 +132,32 @@ impl std::io::Write for LogBuffer {
     }
 }
 
-pub fn capture_logs() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
+/// Stops capturing on the current thread when dropped.
+pub struct LogGuard;
+
+impl Drop for LogGuard {
+    fn drop(&mut self) {
+        CURRENT.with(|current| *current.borrow_mut() = None);
+    }
+}
+
+/// One global subscriber for the whole test binary. A subscriber set per
+/// thread makes tracing cache a wrong "never enabled" answer for a callsite
+/// that another test thread reaches first.
+pub fn capture_logs() -> (LogBuffer, LogGuard) {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(|| ThreadWriter)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).expect("a global subscriber is already set");
+    });
     let buffer = LogBuffer::default();
-    let writer = buffer.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(move || writer.clone())
-        .with_max_level(tracing::Level::DEBUG)
-        .with_ansi(false)
-        .without_time()
-        .finish();
-    (buffer, tracing::subscriber::set_default(subscriber))
+    CURRENT.with(|current| *current.borrow_mut() = Some(buffer.clone()));
+    (buffer, LogGuard)
 }
 
 pub fn config(yaml: &str) -> Configuration {
