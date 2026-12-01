@@ -11,7 +11,7 @@ adc controller       # run the controller
 adc controller crd   # print the ADCConfig and ADCBackend CRDs as YAML, for development
 ```
 
-`crd` is a debugging aid. The CRD is generated from the Rust types, so there is no checked-in manifest to keep in sync. Re-run it after any change to `src/crd.rs` and re-apply the result.
+The CRDs are generated from the Rust types. `install.yaml` carries a copy, and a test in `adc-cli` fails when the copy differs from the output of `adc controller crd`. After any change to `src/crd.rs`, replace the two CRD documents in `install.yaml` with that output.
 
 ## The ADCConfig resource
 
@@ -96,6 +96,25 @@ A gateway that is merely unreachable does not make a backend `Ready=False`. It s
 - Deleting an `ADCBackend` makes its configs `ResolvedRefs=False` with reason `BackendNotFound`. What was pushed stays on the gateway, because the controller has no credentials left to clean it.
 - Pointing a config at another backend pushes it to the new gateway and removes it from the old one on that gateway's next pass, provided another config of the old backend is still accepted. Otherwise the old gateway keeps the resources, like when the last config of a backend is deleted. The quarantine of the config is dropped when its backend changes.
 
+## Installing
+
+```
+kubectl apply -f https://raw.githubusercontent.com/api7/adc/main/crates/adc-controller/install.yaml
+```
+
+`install.yaml` creates the namespace `adc-system`, both CRDs, a service account with the RBAC below (except Secret access) and a one replica Deployment. The image tag is `dev`, pin it to a release tag for anything long lived. Create `ADCBackend` and `ADCConfig` objects afterwards, and grant Secret access if a backend uses `secretKeyRef`.
+
+### Trial gateways
+
+`example/` holds two self-contained manifests for trying the controller. Each creates a gateway, a token Secret, the Role that lets the controller read it, an `ADCBackend` named `gateway` and a sample `ADCConfig` that references it. Apply `install.yaml` first.
+
+| File | Gateway | Namespace | `type` |
+|---|---|---|---|
+| `example/apisix-etcd.yaml` | APISIX 3.21.0 with a single node etcd | `apisix` | `apisix` |
+| `example/apisix-standalone.yaml` | APISIX 3.21.0 in standalone mode | `apisix-standalone` | `apisix-standalone` |
+
+Both use a fixed example admin key and keep nothing on disk. The etcd variant stores its data in memory, so after the etcd pod restarts, restart the apisix pod too, otherwise its Admin API can keep answering 404.
+
 ## Running
 
 `adc controller` takes only the options of the controller itself. Everything about a gateway lives in `ADCBackend` objects.
@@ -128,7 +147,26 @@ The service account needs:
 - core, resources `secrets`: `get`
 - `coordination.k8s.io`, resources `leases`: `get`, `list`, `watch`, `create`, `update`, `patch` in `--lease-namespace`
 
-The controller watches `ADCConfig` and `ADCBackend` in all namespaces, so the `adcconfigs` and `adcbackends` rules need a ClusterRole. The lease rule can be a namespaced Role. A ClusterRole with `secrets` `get` lets the controller read every Secret in the cluster. To narrow it, grant `get` on the Secrets that backends use with a namespaced Role and RoleBinding in each namespace instead.
+The controller watches `ADCConfig` and `ADCBackend` in all namespaces, so the `adcconfigs` and `adcbackends` rules need a ClusterRole. The lease rule can be a namespaced Role. A ClusterRole with `secrets` `get` lets the controller read every Secret in the cluster. `install.yaml` grants no Secret access. For every namespace that holds a backend with a `secretKeyRef`, add a Role and RoleBinding there:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: adc-controller-secrets, namespace: team-a }
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: adc-controller-secrets, namespace: team-a }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: adc-controller-secrets }
+subjects:
+  - { kind: ServiceAccount, name: adc-controller, namespace: adc-system }
+```
+
+Without it the backend is `Ready=False`. A ClusterRole with `secrets` `get` also works but lets the controller read every Secret in the cluster.
 
 ## How a pass works
 

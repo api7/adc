@@ -44,3 +44,24 @@ fn controller_startup_errors_follow_the_log_format() {
     let line: serde_json::Value = serde_json::from_str(last).unwrap_or_else(|_| panic!("not JSON: {stderr}"));
     assert_eq!(line["level"], "ERROR");
 }
+
+/// The CRDs inside the install manifest are the ones the binary prints.
+#[test]
+fn install_manifest_carries_the_current_crds() {
+    let printed = Command::new(env!("CARGO_BIN_EXE_adc"))
+        .args(["controller", "crd"])
+        .output()
+        .expect("failed to run the adc binary");
+    let printed: Vec<serde_json::Value> = String::from_utf8(printed.stdout)
+        .unwrap()
+        .split("\n---\n")
+        .map(|doc| serde_yaml_ng::from_str(doc).unwrap())
+        .collect();
+    let manifest = include_str!("../../adc-controller/install.yaml");
+    let installed: Vec<serde_json::Value> = manifest
+        .split("\n---\n")
+        .filter_map(|doc| serde_yaml_ng::from_str::<serde_json::Value>(doc).ok())
+        .filter(|doc| doc["kind"] == "CustomResourceDefinition")
+        .collect();
+    assert_eq!(installed, printed, "regenerate the CRDs in crates/adc-controller/install.yaml");
+}
