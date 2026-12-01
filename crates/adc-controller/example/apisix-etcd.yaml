@@ -1,0 +1,247 @@
+# A trial gateway for the ADC controller: single node etcd and APISIX 3.21.0 in etcd mode, plus an
+# ADCBackend and a sample ADCConfig that point at it. Apply install.yaml first.
+#
+# Nothing here is persisted: etcd stores its data on a memory backed emptyDir, so a restart of the etcd pod
+# wipes every route, service and consumer on the gateway. Restart the apisix pod after that too, otherwise its
+# Admin API can keep answering 404.
+#
+# The admin key below is a fixed example value. Change it, in the config and in the Secret gateway-token,
+# if you use this beyond a trial.
+#
+# Apply:   kubectl apply -f apisix-etcd.yaml
+# Remove:  kubectl delete -f apisix-etcd.yaml
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: apisix
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: etcd
+  namespace: apisix
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: etcd
+  template:
+    metadata:
+      labels:
+        app: etcd
+    spec:
+      containers:
+        - name: etcd
+          image: quay.io/coreos/etcd:v3.5.17
+          command:
+            - etcd
+            - --name=etcd
+            - --data-dir=/var/lib/etcd
+            - --listen-client-urls=http://0.0.0.0:2379
+            - --advertise-client-urls=http://etcd.apisix.svc:2379
+            - --listen-peer-urls=http://127.0.0.1:2380
+          ports:
+            - name: client
+              containerPort: 2379
+          readinessProbe:
+            exec:
+              command: ["etcdctl", "endpoint", "health"]
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/etcd
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: data
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: etcd
+  namespace: apisix
+spec:
+  selector:
+    app: etcd
+  ports:
+    - name: client
+      port: 2379
+      targetPort: client
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: apisix-config
+  namespace: apisix
+type: Opaque
+stringData:
+  config.yaml: |
+    deployment:
+      role: traditional
+      role_traditional:
+        config_provider: etcd
+      admin:
+        allow_admin:
+          - 0.0.0.0/0
+        admin_listen:
+          ip: 0.0.0.0
+          port: 9180
+        admin_key:
+          - name: admin
+            key: adc-trial-admin-key-0123456789abcdef
+            role: admin
+      etcd:
+        host:
+          - http://etcd.apisix.svc:2379
+        prefix: /apisix
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: apisix
+  namespace: apisix
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: apisix
+  template:
+    metadata:
+      labels:
+        app: apisix
+    spec:
+      containers:
+        - name: apisix
+          image: apache/apisix:3.21.0-debian
+          ports:
+            - name: gateway
+              containerPort: 9080
+            - name: admin
+              containerPort: 9180
+          readinessProbe:
+            tcpSocket:
+              port: gateway
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /usr/local/apisix/conf/config.yaml
+              subPath: config.yaml
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: config
+          secret:
+            secretName: apisix-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apisix-gateway
+  namespace: apisix
+spec:
+  selector:
+    app: apisix
+  ports:
+    - name: http
+      port: 80
+      targetPort: gateway
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apisix-admin
+  namespace: apisix
+spec:
+  selector:
+    app: apisix
+  ports:
+    - name: admin
+      port: 9180
+      targetPort: admin
+---
+# The controller reads the backend token from this Secret. Use the admin key of your gateway.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gateway-token
+  namespace: apisix
+type: Opaque
+stringData:
+  token: adc-trial-admin-key-0123456789abcdef
+---
+# Lets the controller read Secrets in this namespace, see "RBAC" in crates/adc-controller/README.md.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adc-controller-secrets
+  namespace: apisix
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adc-controller-secrets
+  namespace: apisix
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: adc-controller-secrets
+subjects:
+  - kind: ServiceAccount
+    name: adc-controller
+    namespace: adc-system
+---
+# The gateway the ADCConfig below is pushed to.
+apiVersion: adc.api7.ai/v1alpha1
+kind: ADCBackend
+metadata:
+  name: gateway
+  namespace: apisix
+spec:
+  type: apisix
+  servers: [http://apisix-admin.apisix.svc:9180]
+  token:
+    secretKeyRef:
+      name: gateway-token
+      key: token
+---
+# An ADCConfig is pushed to the ADCBackend named in backendRef, in its own namespace.
+apiVersion: adc.api7.ai/v1alpha1
+kind: ADCConfig
+metadata:
+  name: sample
+  namespace: apisix
+spec:
+  backendRef:
+    name: gateway
+  config: |
+    services:
+      - name: httpbin
+        upstream:
+          scheme: http
+          nodes:
+            - host: httpbin.org
+              port: 80
+              weight: 1
+        routes:
+          - name: anything
+            uris: [/anything]

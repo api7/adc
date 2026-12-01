@@ -104,6 +104,17 @@ kubectl apply -f https://raw.githubusercontent.com/api7/adc/main/crates/adc-cont
 
 `install.yaml` creates the namespace `adc-system`, both CRDs, a service account with the RBAC below (except Secret access) and a one replica Deployment. The image tag is `dev`, pin it to a release tag for anything long lived. Create `ADCBackend` and `ADCConfig` objects afterwards, and grant Secret access if a backend uses `secretKeyRef`.
 
+### Trial gateways
+
+`example/` holds two self-contained manifests for trying the controller. Each creates a gateway, a token Secret, the Role that lets the controller read it, an `ADCBackend` named `gateway` and a sample `ADCConfig` that references it. Apply `install.yaml` first.
+
+| File | Gateway | Namespace | `type` |
+|---|---|---|---|
+| `example/apisix-etcd.yaml` | APISIX 3.21.0 with a single node etcd | `apisix` | `apisix` |
+| `example/apisix-standalone.yaml` | APISIX 3.21.0 in standalone mode | `apisix-standalone` | `apisix-standalone` |
+
+Both use a fixed example admin key and keep nothing on disk. The etcd variant stores its data in memory, so after the etcd pod restarts, restart the apisix pod too, otherwise its Admin API can keep answering 404.
+
 ## Running
 
 `adc controller` takes only the options of the controller itself. Everything about a gateway lives in `ADCBackend` objects.
