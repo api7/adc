@@ -4,14 +4,14 @@
 //!   BACKEND_APISIX_IMAGE=3.17.0-debian docker compose -f e2e/apisix-standalone/docker-compose.yaml up -d apisix_1
 //!   cargo test -p adc-controller --test e2e_standalone -- --ignored --test-threads=1
 
-use adc_controller::args::BackendKind;
+use adc_controller::crd::BackendType;
 use adc_controller::quarantine::Quarantine;
 use adc_controller::sync::Outcome;
 
 mod common;
 use common::*;
 
-const KIND: BackendKind = BackendKind::ApisixStandalone;
+const KIND: BackendType = BackendType::ApisixStandalone;
 const SERVER: &str = "http://127.0.0.1:19180";
 
 #[tokio::test]
@@ -81,6 +81,23 @@ async fn a_foreign_resource_with_the_same_id_is_not_overwritten() {
     let outcome = pass(backend.as_ref(), KIND, &service_with_id("ours", "shared"), Quarantine::default()).await;
     assert_eq!(quarantine_of(outcome).entries().count(), 1);
     assert_eq!(service_names(backend.as_ref()).await, vec!["theirs"]);
+
+    wipe(backend.as_ref(), KIND).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn two_backends_do_not_delete_each_other() {
+    let backend = backend(KIND, SERVER);
+    wipe(backend.as_ref(), KIND).await;
+
+    pass_for(backend.as_ref(), KIND, "one", &services(&[service("one-svc", false, &[])])).await;
+    pass_for(backend.as_ref(), KIND, "two", &services(&[service("two-svc", false, &[])])).await;
+    assert_eq!(service_names(backend.as_ref()).await, vec!["one-svc", "two-svc"]);
+
+    pass_for(backend.as_ref(), KIND, "one", &services(&[service("one-svc", false, &[])])).await;
+    pass_for(backend.as_ref(), KIND, "two", &services(&[service("two-svc", false, &[]), service("more", false, &[])])).await;
+    assert_eq!(service_names(backend.as_ref()).await, vec!["more", "one-svc", "two-svc"]);
 
     wipe(backend.as_ref(), KIND).await;
 }

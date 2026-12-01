@@ -36,12 +36,12 @@ async fn main() {
 
     // The global tracing subscriber can only be installed once, so pick
     // which logging setup to use before dispatching below.
-    let is_controller = matches!(cli.command, Command::Controller(adc_controller::ControllerCommand::Run(_)));
+    let is_controller = matches!(&cli.command, Command::Controller(command) if command.run_args().is_some());
     let is_daemon = matches!(cli.command, Command::IngressServer(_)) || is_controller;
     match &cli.command {
         Command::IngressServer(_) => server::logging::init(),
-        Command::Controller(adc_controller::ControllerCommand::Run(args)) => {
-            controller_logging::init(args.log_format)
+        Command::Controller(command) if command.run_args().is_some() => {
+            controller_logging::init(command.run.log_format)
         }
         _ => {
             logging::init(cli.verbose);

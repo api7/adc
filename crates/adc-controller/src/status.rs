@@ -2,7 +2,8 @@
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 
-use crate::crd::ADCConfigStatus;
+use crate::backends::BackendProblem;
+use crate::crd::{ADCBackendStatus, ADCConfigStatus};
 use crate::merge::{CrRef, MergeResult, RejectReason};
 use crate::sync::Outcome;
 
@@ -25,6 +26,25 @@ struct Draft {
 
 fn draft(kind: &'static str, status: &'static str, reason: &'static str, message: impl Into<String>) -> Draft {
     Draft { kind, status, reason, message: message.into() }
+}
+
+/// Turns drafts into conditions. A condition keeps its transition time
+/// unless its `status` value flips.
+fn build_conditions(drafts: Vec<Draft>, previous: &[Condition], generation: i64, now: &Time) -> Vec<Condition> {
+    drafts
+        .into_iter()
+        .map(|d| {
+            let unchanged = previous.iter().find(|c| c.type_ == d.kind).filter(|c| c.status == d.status);
+            Condition {
+                type_: d.kind.to_string(),
+                status: d.status.to_string(),
+                reason: d.reason.to_string(),
+                message: d.message,
+                observed_generation: Some(generation),
+                last_transition_time: unchanged.map_or_else(|| now.clone(), |c| c.last_transition_time.clone()),
+            }
+        })
+        .collect()
 }
 
 /// The status `cr` should have after a pass. `outcome` is `None` when no
@@ -100,24 +120,91 @@ pub fn compute(
         });
     }
 
-    let conditions = drafts
-        .into_iter()
-        .map(|d| {
-            let unchanged = previous
-                .and_then(|p| p.conditions.iter().find(|c| c.type_ == d.kind))
-                .filter(|c| c.status == d.status);
-            Condition {
-                type_: d.kind.to_string(),
-                status: d.status.to_string(),
-                reason: d.reason.to_string(),
-                message: d.message,
-                observed_generation: Some(cr.generation),
-                last_transition_time: unchanged.map_or_else(|| now.clone(), |c| c.last_transition_time.clone()),
-            }
-        })
-        .collect();
+    let previous_conditions = previous.map(|p| p.conditions.as_slice()).unwrap_or_default();
+    let conditions = build_conditions(drafts, previous_conditions, cr.generation, &now);
 
-    ADCConfigStatus { observed_generation: Some(cr.generation), conditions, quarantined }
+    ADCConfigStatus { observed_generation: Some(cr.generation), conditions, quarantined, backend_ref: None }
+}
+
+/// `compute` for a config whose backend resolved: adds `ResolvedRefs=True`
+/// and records which backend the status is about.
+pub fn compute_for_backend(
+    cr: &CrRef,
+    previous: Option<&ADCConfigStatus>,
+    merge: &MergeResult,
+    outcome: Option<&Outcome>,
+    backend: &str,
+    now: Time,
+) -> ADCConfigStatus {
+    let mut status = compute(cr, previous, merge, outcome, now.clone());
+    let previous_conditions = previous.map(|p| p.conditions.as_slice()).unwrap_or_default();
+    let resolved = draft("ResolvedRefs", "True", "Resolved", format!("the backend {backend} is ready"));
+    status.conditions.extend(build_conditions(vec![resolved], previous_conditions, cr.generation, &now));
+    status.backend_ref = Some(backend.to_string());
+    status
+}
+
+/// Why a config has no backend to push to.
+pub enum Resolution {
+    NoBackendRef,
+    BackendNotFound(String),
+    BackendNotReady { name: String, message: String },
+}
+
+/// The status of a config that is not pushed because its backend did not
+/// resolve. The config itself is still judged: `parse_error` is its parse
+/// failure, if any.
+pub fn unresolved(
+    cr: &CrRef,
+    previous: Option<&ADCConfigStatus>,
+    parse_error: Option<String>,
+    resolution: &Resolution,
+    now: Time,
+) -> ADCConfigStatus {
+    let accepted = match parse_error {
+        Some(message) => draft("Accepted", "False", "InvalidConfig", message),
+        None => draft("Accepted", "True", "Accepted", "the configuration was accepted"),
+    };
+    let resolved = match resolution {
+        Resolution::NoBackendRef => draft("ResolvedRefs", "False", "NoBackendRef", "spec.backendRef is not set"),
+        Resolution::BackendNotFound(name) => {
+            draft("ResolvedRefs", "False", "BackendNotFound", format!("the ADCBackend {name} does not exist in this namespace"))
+        }
+        Resolution::BackendNotReady { name, message } => {
+            draft("ResolvedRefs", "False", "BackendNotReady", format!("the ADCBackend {name} is not ready: {message}"))
+        }
+    };
+    let drafts = vec![
+        accepted,
+        resolved,
+        draft("Synced", "False", "BackendNotResolved", "the configuration is not pushed because its backend did not resolve"),
+        draft("Degraded", "False", "AsExpected", "nothing to report"),
+    ];
+    let previous_conditions = previous.map(|p| p.conditions.as_slice()).unwrap_or_default();
+    ADCConfigStatus {
+        observed_generation: Some(cr.generation),
+        conditions: build_conditions(drafts, previous_conditions, cr.generation, &now),
+        quarantined: Vec::new(),
+        backend_ref: None,
+    }
+}
+
+/// The status of an `ADCBackend`: `Ready` unless `problem` says otherwise.
+pub fn backend_status(
+    previous: Option<&ADCBackendStatus>,
+    generation: i64,
+    problem: Option<&BackendProblem>,
+    now: Time,
+) -> ADCBackendStatus {
+    let ready = match problem {
+        None => draft("Ready", "True", "Ready", "the backend can be used"),
+        Some(problem) => draft("Ready", "False", problem.reason, problem.message.clone()),
+    };
+    let previous_conditions = previous.map(|p| p.conditions.as_slice()).unwrap_or_default();
+    ADCBackendStatus {
+        observed_generation: Some(generation),
+        conditions: build_conditions(vec![ready], previous_conditions, generation, &now),
+    }
 }
 
 #[cfg(test)]
@@ -248,5 +335,67 @@ mod tests {
     fn empty_accepted_set_skips_sync() {
         assert!(should_skip_sync(&MergeResult::default()));
         assert!(!should_skip_sync(&accepted(&["a"])));
+    }
+
+    #[test]
+    fn compute_for_backend_adds_resolved_refs_true_and_records_the_backend() {
+        let status = compute_for_backend(&cr("a"), None, &accepted(&["a"]), Some(&synced()), "prod", at(10));
+        let resolved = cond(&status, "ResolvedRefs").unwrap();
+        assert_eq!((resolved.status.as_str(), resolved.reason.as_str()), ("True", "Resolved"));
+        assert_eq!(status.backend_ref.as_deref(), Some("prod"));
+        assert_eq!(cond(&status, "Synced").unwrap().status, "True");
+    }
+
+    #[test]
+    fn unresolved_status_says_why_and_still_reports_a_parse_error() {
+        let status = unresolved(&cr("a"), None, Some("bad yaml".into()), &Resolution::NoBackendRef, at(10));
+        let accepted = cond(&status, "Accepted").unwrap();
+        assert_eq!((accepted.status.as_str(), accepted.reason.as_str()), ("False", "InvalidConfig"));
+        let resolved = cond(&status, "ResolvedRefs").unwrap();
+        assert_eq!((resolved.status.as_str(), resolved.reason.as_str()), ("False", "NoBackendRef"));
+        let synced = cond(&status, "Synced").unwrap();
+        assert_eq!((synced.status.as_str(), synced.reason.as_str()), ("False", "BackendNotResolved"));
+        assert_eq!(cond(&status, "Degraded").unwrap().status, "False");
+        assert!(status.quarantined.is_empty());
+        assert_eq!(status.backend_ref, None);
+    }
+
+    #[test]
+    fn unresolved_reasons_name_the_backend_and_the_problem() {
+        let missing = unresolved(&cr("a"), None, None, &Resolution::BackendNotFound("prod".into()), at(10));
+        let resolved = cond(&missing, "ResolvedRefs").unwrap();
+        assert_eq!(resolved.reason, "BackendNotFound");
+        assert!(resolved.message.contains("prod"), "{}", resolved.message);
+        assert_eq!(cond(&missing, "Accepted").unwrap().status, "True");
+
+        let not_ready = Resolution::BackendNotReady { name: "prod".into(), message: "the Secret t does not exist".into() };
+        let status = unresolved(&cr("a"), None, None, &not_ready, at(10));
+        let resolved = cond(&status, "ResolvedRefs").unwrap();
+        assert_eq!(resolved.reason, "BackendNotReady");
+        assert!(resolved.message.contains("the Secret t does not exist"), "{}", resolved.message);
+    }
+
+    #[test]
+    fn backend_status_ready_true_and_false_with_reason() {
+        let ready = backend_status(None, 3, None, at(10));
+        let condition = &ready.conditions[0];
+        assert_eq!((condition.type_.as_str(), condition.status.as_str(), condition.reason.as_str()), ("Ready", "True", "Ready"));
+        assert_eq!(ready.observed_generation, Some(3));
+
+        let problem = BackendProblem { reason: "SecretNotFound", message: "no such secret".into() };
+        let broken = backend_status(None, 3, Some(&problem), at(10));
+        let condition = &broken.conditions[0];
+        assert_eq!((condition.status.as_str(), condition.reason.as_str()), ("False", "SecretNotFound"));
+        assert_eq!(condition.message, "no such secret");
+    }
+
+    #[test]
+    fn backend_status_keeps_the_transition_time_until_the_status_flips() {
+        let first = backend_status(None, 1, None, at(10));
+        let same = backend_status(Some(&first), 2, None, at(20));
+        assert_eq!(same.conditions[0].last_transition_time, at(10));
+        let problem = BackendProblem { reason: "InvalidSpec", message: "x".into() };
+        let flipped = backend_status(Some(&same), 2, Some(&problem), at(30));
+        assert_eq!(flipped.conditions[0].last_transition_time, at(30));
     }
 }

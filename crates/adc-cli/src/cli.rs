@@ -46,7 +46,7 @@ pub enum Command {
     #[command(hide = true, alias = "server")]
     IngressServer(IngressServerArgs),
     /// run the ADCConfig controller (experimental)
-    #[command(hide = true, subcommand)]
+    #[command(hide = true, args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Controller(adc_controller::ControllerCommand),
 }
 
@@ -325,12 +325,28 @@ mod tests {
     }
 
     #[test]
-    fn controller_crd_parses() {
+    fn controller_crd_parses_and_needs_no_run_arguments() {
         let cli = Cli::try_parse_from(["adc", "controller", "crd"]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::Controller(adc_controller::ControllerCommand::Crd)
-        ));
+        let Command::Controller(command) = cli.command else { panic!("not the controller command") };
+        assert!(command.run_args().is_none());
+    }
+
+    #[test]
+    fn controller_without_a_subcommand_runs() {
+        let cli = Cli::try_parse_from([
+            "adc",
+            "controller",
+            "--lease-namespace",
+            "ns",
+        ])
+        .unwrap();
+        let Command::Controller(command) = cli.command else { panic!("not the controller command") };
+        assert!(command.run_args().is_some());
+    }
+
+    #[test]
+    fn controller_run_is_not_a_command() {
+        assert!(Cli::try_parse_from(["adc", "controller", "run", "--lease-namespace", "ns"]).is_err());
     }
 
     #[test]

@@ -2,13 +2,13 @@
 
 **Experimental.** This crate is a trial of running ADC as a Kubernetes controller. It is not meant for external users, its behavior may change without notice, and the `adc controller` subcommand is hidden from `adc --help` on purpose.
 
-The controller watches every `ADCConfig` in the cluster, merges them into one ADC configuration, and pushes that configuration to a single gateway with the same diff and sync code the CLI uses. Everything runs in one process, there is no HTTP hop and no child process.
+The controller watches every `ADCConfig` and `ADCBackend` in the cluster. An `ADCConfig` names the `ADCBackend` it is pushed to, the configs of one backend are merged into one ADC configuration, and that configuration is pushed to the backend's gateway with the same diff and sync code the CLI uses. Everything runs in one process, there is no HTTP hop and no child process.
 
 ## Commands
 
 ```
-adc controller crd   # print the ADCConfig CRD as YAML, for development
-adc controller run   # run the controller
+adc controller       # run the controller
+adc controller crd   # print the ADCConfig and ADCBackend CRDs as YAML, for development
 ```
 
 `crd` is a debugging aid. The CRD is generated from the Rust types, so there is no checked-in manifest to keep in sync. Re-run it after any change to `src/crd.rs` and re-apply the result.
@@ -23,6 +23,8 @@ kind: ADCConfig
 metadata:
   name: httpbin
 spec:
+  backendRef:
+    name: prod
   config: |
     services:
       - name: httpbin
@@ -38,34 +40,82 @@ spec:
 
 `configObject` takes the same document as a native YAML object. Its schema preserves unknown fields, validation of the content happens in the controller.
 
+`backendRef.name` names an `ADCBackend` in the same namespace. A config without a `backendRef` is never pushed, see [The ADCBackend resource](#the-adcbackend-resource).
+
+## The ADCBackend resource
+
+Group `adc.api7.ai`, version `v1alpha1`, namespaced, with a status subresource. It describes one gateway. An `ADCConfig` can only reference an `ADCBackend` in its own namespace, there is no cross namespace reference and no cluster scoped backend.
+
+```yaml
+apiVersion: adc.api7.ai/v1alpha1
+kind: ADCBackend
+metadata: { name: prod, namespace: team-a }
+spec:
+  type: apisix              # apisix | api7ee | apisix-standalone
+  servers: [http://apisix-admin:9180]
+  token:                    # exactly one of value and secretKeyRef
+    secretKeyRef: { name: prod-token, key: token }
+  tls:
+    ca: { secretKeyRef: { name: prod-ca, key: ca.crt } }
+    clientCert: { secretKeyRef: { name: prod-client, key: tls.crt } }
+    clientKey: { secretKeyRef: { name: prod-client, key: tls.key } }
+    skipVerify: false
+  timeout: 10s
+  requestConcurrency: 10
+```
+
+- `servers` is a list of URLs. `apisix` and `api7ee` take exactly one, `apisix-standalone` takes one or more.
+- `gatewayGroup` is required for `api7ee` and not allowed for the other types.
+- `token`, `tls.ca`, `tls.clientCert` and `tls.clientKey` each take exactly one of `value` and `secretKeyRef`. `clientCert` and `clientKey` are set together or not at all. The API server enforces these rules with CEL, the controller checks them again.
+- A `secretKeyRef` names a Secret in the namespace of the `ADCBackend`.
+
+### Inline values or Secrets
+
+A `value` is readable by everyone who can read the `ADCBackend`, which is usually a wider group than those who can read Secrets. Use it for trying things out and use `secretKeyRef` otherwise.
+
+Secrets are read with `get` on every pass and never watched, so the controller needs no `list` or `watch` on Secrets. A rotated credential is picked up by the next pass, which is at most one `--resync-interval` away, or sooner if anything else triggers a pass. A missing Secret is retried on the usual failure timer, it does not wait for the resync.
+
+### The selector is derived
+
+The deletion boundary of a backend is not configurable. The controller labels everything it pushes with `adc-backend=<namespace>.<name>` and only sees resources that carry that label, plus `managed-by=adc`, see [Label selector is the deletion boundary](#label-selector-is-the-deletion-boundary). The value must stay within 256 characters, otherwise the backend is `Ready=False` with reason `InvalidSpec`.
+
+Several backends can therefore point at one gateway without deleting each other's services, ssls, consumers and consumer groups. If two of them want the same resource id, the later pass is held back by the collision check and the resource lands in `status.quarantined` of its `ADCConfig`. Global rules and plugin metadata carry no labels and are still managed as a whole, so do not use them from two backends on one gateway.
+
+Deleting a backend and creating it again under the same name gives the same selector, so the resources already on the gateway are taken over. Resources on the gateway that carry other labels are never taken over.
+
+### Backend status
+
+| Condition | Meaning |
+|---|---|
+| `Ready` | `True` when the spec is valid, every Secret was read, the backend was built and the version is supported. `False` with reason `InvalidSpec`, `SecretNotFound`, `SecretInvalid` or `UnsupportedVersion` otherwise |
+
+A gateway that is merely unreachable does not make a backend `Ready=False`. It shows as `Synced=False` on the configs and is retried with backoff.
+
+### Deleting and moving
+
+- Deleting an `ADCBackend` makes its configs `ResolvedRefs=False` with reason `BackendNotFound`. What was pushed stays on the gateway, because the controller has no credentials left to clean it.
+- Pointing a config at another backend pushes it to the new gateway and removes it from the old one on that gateway's next pass, provided another config of the old backend is still accepted. Otherwise the old gateway keeps the resources, like when the last config of a backend is deleted. The quarantine of the config is dropped when its backend changes.
+
 ## Running
 
-`adc controller run` takes the same backend flags and environment variables as the other `adc` commands, plus a few of its own.
+`adc controller` takes only the options of the controller itself. Everything about a gateway lives in `ADCBackend` objects.
 
 | Flag | Environment | Notes |
 |---|---|---|
-| `--backend` | `ADC_BACKEND` | `apisix`, `api7ee` or `apisix-standalone` |
-| `--server` | `ADC_SERVER` | comma separated for apisix-standalone |
-| `--token` | `ADC_TOKEN` | comma separated for apisix-standalone. Prefer the environment variable so the token stays out of the process list |
-| `--gateway-group` | `ADC_GATEWAY_GROUP` | api7ee only |
-| `--label-selector` | `ADC_LABEL_SELECTOR` | **required**, see below |
 | `--lease-namespace` | `POD_NAMESPACE` | required |
 | `--lease-name` | | default `adc-controller` |
 | `--lease-duration`, `--renew-deadline` | | default 15s and 10s, the renew deadline must be shorter |
 | `--debounce` | | quiet period before a pass, default 2s |
-| `--resync-interval` | | full pass even without changes, default 10m, catches drift on the gateway |
+| `--resync-interval` | | full pass even without changes, default 10m, catches drift on the gateway and picks up rotated Secrets |
+| `--log-format` | `ADC_LOG_FORMAT` | `text` or `json`, see [Logging](#logging) |
 
-TLS flags (`--ca-cert-file`, `--tls-client-cert-file`, `--tls-client-key-file`, `--tls-skip-verify`), `--timeout` and `--request-concurrent` behave as in the CLI.
-
-There is exactly one gateway per controller. The code keeps it behind `adc_sdk::Backend`, so a future resource that selects a gateway per config only has to change how the backend is looked up.
+Each backend is merged and pushed on its own. A failing backend does not hold up the others, and only the failed ones are forced again on a retry.
 
 ### Label selector is the deletion boundary
 
-The gateway dump is filtered by the label selector on the client side for every backend, so the controller only ever updates or deletes services, ssls, consumers and consumer groups that carry those labels. Resources created by other tools are invisible to deletes. The unfiltered dump is still used to protect them from overwrites: when a resource the controller wants to create has the same id as a gateway resource outside the selector, it is quarantined with the message `id is used by a resource outside the label selector` instead of being pushed, and it is retried automatically once the other resource is gone. The check covers the id of the resource itself. On apisix, a service also writes a standalone upstream with the same id, and that upstream id is not checked against upstreams created by other tools, so do not reuse a service id for an upstream outside the selector.
+The gateway dump is filtered by the backend's selector on the client side for every backend, so the controller only ever updates or deletes services, ssls, consumers and consumer groups that carry those labels. Resources created by other tools are invisible to deletes. The unfiltered dump is still used to protect them from overwrites: when a resource the controller wants to create has the same id as a gateway resource outside the selector, it is quarantined with the message `id is used by a resource outside the label selector` instead of being pushed, and it is retried automatically once the other resource is gone. The check covers the id of the resource itself. On apisix, a service also writes a standalone upstream with the same id, and that upstream id is not checked against upstreams created by other tools, so do not reuse a service id for an upstream outside the selector.
 
-Global rules and plugin metadata have no labels. They are managed as a whole: once at least one `ADCConfig` is accepted, any global rule or plugin metadata on the gateway that is not in the merged configuration is deleted, whoever created it. An empty selector would make every resource on the gateway look like the controller's own and delete the ones not in any `ADCConfig`, so the flag is required and `managed-by` is not accepted as a key. Every selector pair is written into the labels of the merged resources, and the controller adds `managed-by=adc`.
-
-Choose a selector no other tool on the same gateway uses.
+Global rules and plugin metadata have no labels. They are managed as a whole: once at least one `ADCConfig` of a backend is accepted, any global rule or plugin metadata on that backend's gateway that is not in the merged configuration is deleted, whoever created it.
 
 ### RBAC
 
@@ -73,17 +123,21 @@ The service account needs:
 
 - `adc.api7.ai`, resources `adcconfigs`: `get`, `list`, `watch`
 - `adc.api7.ai`, resources `adcconfigs/status`: `patch`
+- `adc.api7.ai`, resources `adcbackends`: `get`, `list`, `watch`
+- `adc.api7.ai`, resources `adcbackends/status`: `patch`
+- core, resources `secrets`: `get`
 - `coordination.k8s.io`, resources `leases`: `get`, `list`, `watch`, `create`, `update`, `patch` in `--lease-namespace`
 
-The controller watches `ADCConfig` in all namespaces, so the first two rules need a ClusterRole. The lease rule can be a namespaced Role.
+The controller watches `ADCConfig` and `ADCBackend` in all namespaces, so the `adcconfigs` and `adcbackends` rules need a ClusterRole. The lease rule can be a namespaced Role. A ClusterRole with `secrets` `get` lets the controller read every Secret in the cluster. To narrow it, grant `get` on the Secrets that backends use with a namespaced Role and RoleBinding in each namespace instead.
 
 ## How a pass works
 
-1. Every `ADCConfig` is parsed and linted. A config that fails either gets `Accepted=False` and is left out, the others proceed. A left out config is treated as if it did not exist, so as long as at least one other config is accepted, the resources it previously owned are deleted from the gateway. Fix the config rather than leave it broken.
-2. Resource ids are computed and conflicts are resolved, see below.
-3. If no config was accepted the pass stops. An empty merge result would delete everything the controller manages. This also means deleting the last `ADCConfig` leaves its resources on the gateway, remove them by hand (or keep one empty `ADCConfig`, which pushes an empty configuration and clears them).
-4. The gateway is dumped, the differ produces events, quarantined resources are filtered out, and the events are dry-run with `validate` when the backend supports it.
-5. Events are pushed. Statuses are written back, only where they changed.
+1. Every `ADCBackend` is resolved: its Secrets are read and its gateway client is built, or reused while the object generation and the Secret versions are unchanged. The `ADCConfig` resources are grouped by the backend they reference, and the steps below run once per group. A config without a usable backend (no `backendRef`, a backend that does not exist, a backend that is not `Ready`) is left out of every group and gets `ResolvedRefs=False`.
+2. Every `ADCConfig` of the group is parsed and linted. A config that fails either gets `Accepted=False` and is left out, the others proceed. A left out config is treated as if it did not exist, so as long as at least one other config is accepted, the resources it previously owned are deleted from the gateway. Fix the config rather than leave it broken.
+3. Resource ids are computed and conflicts are resolved within the group, see below.
+4. If no config of the group was accepted the pass stops. An empty merge result would delete everything the controller manages. This also means deleting the last `ADCConfig` leaves its resources on the gateway, remove them by hand (or keep one empty `ADCConfig`, which pushes an empty configuration and clears them).
+5. The gateway is dumped, the differ produces events, quarantined resources are filtered out, and the events are dry-run with `validate` when the backend supports it.
+6. Events are pushed. Statuses are written back, only where they changed.
 
 A pass is skipped when the merged configuration equals the last one that was pushed, except on the periodic resync and after a failure.
 
@@ -113,17 +167,18 @@ How failures are found depends on the backend.
 
 `validate` checks each resource on its own, schema and plugin configuration. It does not check references between resources, a route pointing at a missing service passes. ADC nests routes under services, so the structure keeps references consistent, but an explicit id that points at nothing is not caught.
 
-For apisix-standalone the controller refuses to start below 3.17.0, because without `validate` a single bad resource would block every update with no way to find it.
+For apisix-standalone a backend below 3.17.0 is `Ready=False` with reason `UnsupportedVersion`, because without `validate` a single bad resource would block every update with no way to find it.
 
 ### Status
 
 | Condition | Meaning |
 |---|---|
 | `Accepted` | the config parsed. `False` with reason `InvalidConfig` otherwise |
+| `ResolvedRefs` | `True` when the referenced `ADCBackend` exists and is `Ready`. `False` with reason `NoBackendRef`, `BackendNotFound` or `BackendNotReady` (the message carries the backend's own reason) otherwise. Such a config is not pushed and its `Synced` is `False` with reason `BackendNotResolved` |
 | `Synced` | pushed to the gateway. `False` with reason `BackendRejected` when the whole update was refused and no resource could be blamed, in which case every accepted config shows it |
 | `Degraded` | `True` with reason `Conflict` or `Quarantined` when part of the config was left out, `False` with reason `AsExpected` otherwise |
 
-`status.quarantined` lists the held back resources, `status.observedGeneration` follows `metadata.generation`. `lastTransitionTime` only changes when a condition flips.
+`status.backendRef` records the backend the status was computed for, and a quarantine is only carried over while it matches the current reference. `status.quarantined` lists the held back resources, `status.observedGeneration` follows `metadata.generation`. `lastTransitionTime` only changes when a condition flips.
 
 ## Leader election
 
@@ -133,11 +188,11 @@ The fencing is best effort. The crate does not report a failed renewal, so a lea
 
 ## Logging
 
-`adc controller run` logs like a server, independent of the CLI's `--verbose`. Lines go to stderr with a timestamp and the target. `--log-format json` (`ADC_LOG_FORMAT`) switches to one JSON object per line. The level comes from `RUST_LOG` and defaults to `info`, an invalid value falls back to `info`.
+`adc controller` logs like a server, independent of the CLI's `--verbose`. Lines go to stderr with a timestamp and the target. `--log-format json` (`ADC_LOG_FORMAT`) switches to one JSON object per line. The level comes from `RUST_LOG` and defaults to `info`, an invalid value falls back to `info`.
 
 | Level | What it shows |
 |---|---|
-| `info` | startup settings, leader election changes, one line per sync pass with its outcome, what is pushed to the gateway, status updates, retries, shutdown |
+| `info` | startup settings, leader election changes, a backend becoming ready or not, one line per sync pass with its outcome, what is pushed to the gateway, status updates, retries, shutdown |
 | `warn` | ADCConfig resources that were not accepted, quarantined resources and why, gateway rejections, lease loss, failed status writes |
 | `debug` | why a pass started, the merge result, every diff and gateway answer per round |
 
@@ -161,10 +216,12 @@ BACKEND_APISIX_IMAGE=3.14.1-debian docker compose -f e2e/apisix/docker-compose.y
 cargo test -p adc-controller --test e2e_apisix -- --ignored --test-threads=1
 ```
 
-The `controller-kind` workflow runs the whole controller against a throwaway kind cluster and a standalone gateway. Nothing in this crate is tested against a real cluster from a developer machine.
+The e2e tests also cover two backends sharing one gateway. The `controller-kind` workflow runs the whole controller against a throwaway kind cluster and a standalone gateway, with an `ADCBackend` created through the API. Nothing in this crate is tested against a real cluster from a developer machine.
 
 ## Pitfalls
 
-- Changing `src/crd.rs` changes the CRD. Re-apply it, the API server keeps the old schema otherwise.
-- Two controllers with different selectors on the same gateway keep their services, ssls, consumers and consumer groups apart, but global rules and plugin metadata have no labels and are managed as a whole, so each controller deletes the ones the other pushed. Run one controller per gateway unless neither of them uses global rules or plugin metadata. Two with overlapping selectors will delete each other's resources.
+- Changing `src/crd.rs` changes the CRDs. Re-apply both, the API server keeps the old schema otherwise.
+- Backends that share a gateway keep their services, ssls, consumers and consumer groups apart, but global rules and plugin metadata have no labels and are managed as a whole, so each backend deletes the ones the other pushed. Do not use global rules or plugin metadata from two backends on one gateway.
 - A config that sets no labels still gets the selector labels, so a resource written by hand on the gateway with the same labels is treated as managed.
+- An inline `value` credential is stored unencrypted in etcd and is visible to everyone who can read the `ADCBackend`. A rotated Secret takes effect on the next pass, not immediately.
+- Only the namespaced `ADCBackend` exists. A config cannot reference a backend of another namespace.

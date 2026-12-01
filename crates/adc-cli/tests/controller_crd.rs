@@ -1,17 +1,21 @@
-//! `adc controller crd` prints a parseable CRD for `ADCConfig`.
+//! `adc controller crd` prints a parseable CRD for `ADCConfig` and `ADCBackend`.
 
 use std::process::Command;
 
 #[test]
-fn controller_crd_prints_the_adcconfig_crd() {
+fn controller_crd_prints_both_crds() {
     let output = Command::new(env!("CARGO_BIN_EXE_adc"))
         .args(["controller", "crd"])
         .output()
         .expect("failed to run the adc binary");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let crd: serde_json::Value = serde_yaml_ng::from_slice(&output.stdout).unwrap();
-    assert_eq!(crd["spec"]["names"]["kind"], "ADCConfig");
-    assert_eq!(crd["spec"]["group"], "adc.api7.ai");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let crds: Vec<serde_json::Value> =
+        text.split("\n---\n").map(|doc| serde_yaml_ng::from_str(doc).unwrap()).collect();
+    assert_eq!(crds.len(), 2);
+    assert_eq!(crds[0]["spec"]["names"]["kind"], "ADCConfig");
+    assert_eq!(crds[1]["spec"]["names"]["kind"], "ADCBackend");
+    assert!(crds.iter().all(|crd| crd["spec"]["group"] == "adc.api7.ai"));
 }
 
 /// A startup failure under `--log-format json` is still one JSON object on stderr. No cluster is
@@ -23,17 +27,8 @@ fn controller_startup_errors_follow_the_log_format() {
     let output = Command::new(env!("CARGO_BIN_EXE_adc"))
         .args([
             "controller",
-            "run",
             "--log-format",
             "json",
-            "--backend",
-            "apisix",
-            "--server",
-            "http://127.0.0.1:1",
-            "--token",
-            "t",
-            "--label-selector",
-            "a=b",
             "--lease-namespace",
             "ns",
         ])

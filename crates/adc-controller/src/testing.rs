@@ -12,6 +12,10 @@ use adc_sdk::{
 use async_trait::async_trait;
 use semver::Version;
 
+use crate::backends::{BackendProblem, SecretData, SecretSource, derived_selector, managed_labels};
+use crate::crd::{ADCBackend, BackendType};
+use crate::provider::{Target, TargetProvider};
+use kube::ResourceExt;
 use crate::merge;
 
 pub type ValidateFn = Box<dyn FnMut(&[Event]) -> Result<BackendValidateResult, BackendError> + Send>;
@@ -95,7 +99,7 @@ pub fn invalid_for(events: &[Event], bad: &[&str]) -> BackendValidateResult {
     }
 }
 
-/// Collects what the controller logs while the guard is alive. Meant for
+/// Collects what the controller logs on the current thread. Meant for
 /// single threaded test runtimes, where a task never leaves the thread.
 #[derive(Clone, Default)]
 pub struct LogBuffer(std::sync::Arc<Mutex<Vec<u8>>>);
@@ -106,9 +110,20 @@ impl LogBuffer {
     }
 }
 
-impl std::io::Write for LogBuffer {
+thread_local! {
+    static CURRENT: std::cell::RefCell<Option<LogBuffer>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Writes each line into the buffer of the thread that logged it.
+struct ThreadWriter;
+
+impl std::io::Write for ThreadWriter {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        CURRENT.with(|current| {
+            if let Some(buffer) = current.borrow().as_ref() {
+                buffer.0.lock().unwrap().extend_from_slice(bytes);
+            }
+        });
         Ok(bytes.len())
     }
 
@@ -117,21 +132,37 @@ impl std::io::Write for LogBuffer {
     }
 }
 
-pub fn capture_logs() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
+/// Stops capturing on the current thread when dropped.
+pub struct LogGuard;
+
+impl Drop for LogGuard {
+    fn drop(&mut self) {
+        CURRENT.with(|current| *current.borrow_mut() = None);
+    }
+}
+
+/// One global subscriber for the whole test binary. A subscriber set per
+/// thread makes tracing cache a wrong "never enabled" answer for a callsite
+/// that another test thread reaches first.
+pub fn capture_logs() -> (LogBuffer, LogGuard) {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(|| ThreadWriter)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).expect("a global subscriber is already set");
+    });
     let buffer = LogBuffer::default();
-    let writer = buffer.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(move || writer.clone())
-        .with_max_level(tracing::Level::DEBUG)
-        .with_ansi(false)
-        .without_time()
-        .finish();
-    (buffer, tracing::subscriber::set_default(subscriber))
+    CURRENT.with(|current| *current.borrow_mut() = Some(buffer.clone()));
+    (buffer, LogGuard)
 }
 
 pub fn config(yaml: &str) -> Configuration {
     merge::parse(
-        &crate::crd::ADCConfigSpec { config: Some(yaml.into()), config_object: None },
+        &crate::crd::ADCConfigSpec { config: Some(yaml.into()), config_object: None, backend_ref: None },
         &HashMap::new(),
     )
     .unwrap()
@@ -174,5 +205,57 @@ impl Backend for Scripted {
     async fn validate(&self, events: &[Event]) -> Result<BackendValidateResult, BackendError> {
         self.validated.lock().unwrap().push(events.to_vec());
         (self.validate_fn.lock().unwrap())(events)
+    }
+}
+
+/// Secrets held in memory, replaceable between calls to model rotation.
+#[derive(Default)]
+pub struct MemorySecrets {
+    items: Mutex<HashMap<(String, String), SecretData>>,
+}
+
+impl MemorySecrets {
+    pub fn set(&self, namespace: &str, name: &str, version: &str, entries: &[(&str, &str)]) {
+        self.items.lock().unwrap().insert(
+            (namespace.into(), name.into()),
+            SecretData {
+                resource_version: version.into(),
+                data: entries.iter().map(|(k, v)| (k.to_string(), v.as_bytes().to_vec())).collect(),
+            },
+        );
+    }
+}
+
+#[async_trait]
+impl SecretSource for MemorySecrets {
+    async fn get(&self, namespace: &str, name: &str) -> Result<Option<SecretData>, String> {
+        Ok(self.items.lock().unwrap().get(&(namespace.to_string(), name.to_string())).cloned())
+    }
+}
+
+type Prepared = Result<(std::sync::Arc<Scripted>, BackendType), BackendProblem>;
+
+/// Hands out a prepared scripted backend (or a problem) per `ADCBackend` name.
+#[derive(Default)]
+pub struct ScriptedTargets {
+    items: Mutex<HashMap<String, Prepared>>,
+}
+
+impl ScriptedTargets {
+    pub fn add(&self, name: &str, backend: std::sync::Arc<Scripted>, kind: BackendType) {
+        self.items.lock().unwrap().insert(name.into(), Ok((backend, kind)));
+    }
+
+    pub fn fail(&self, name: &str, problem: BackendProblem) {
+        self.items.lock().unwrap().insert(name.into(), Err(problem));
+    }
+}
+
+#[async_trait]
+impl TargetProvider for ScriptedTargets {
+    async fn target(&self, backend: &ADCBackend) -> Result<Target, BackendProblem> {
+        let selector = derived_selector(&backend.namespace().unwrap_or_default(), &backend.name_any())?;
+        let (scripted, kind) = self.items.lock().unwrap().get(&backend.name_any()).cloned().expect("no scripted backend")?;
+        Ok(Target { backend: scripted, kind, labels: managed_labels(&selector), selector })
     }
 }
