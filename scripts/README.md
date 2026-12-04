@@ -13,3 +13,7 @@
 - `test-install.sh` runs `install.sh` in throwaway Alpine and Debian containers with stubbed `curl` and `uname`, so it needs docker and downloads nothing from GitHub. It checks the architecture mapping, the libc detection (including glibc hosts that have musl installed, with and without `ldd`), the glibc fallback and the failure messages. The `install-script` job in `.github/workflows/unit.yaml` runs it on every pull request. Add a case there whenever the selection logic changes.
 - Only `install.sh` is uploaded, so adding another file here does not publish it.
 - It is uploaded to the key `adc/install` without the extension, because that is the public URL, with the content type pinned to `binary/octet-stream` as it has always been served.
+
+## npm packages
+
+[npm](npm/README.md) builds and tests the `@api7/adc` packages that install the release binaries through npm and pnpm, and has the steps to create them on the registry the first time. Only `install.sh` is uploaded to S3, the npm packages are published by `.github/workflows/publish-npm.yaml`.

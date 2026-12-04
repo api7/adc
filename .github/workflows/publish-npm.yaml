@@ -1,0 +1,71 @@
+name: Publish npm
+on:
+  # Publishing the draft release from the GitHub UI fires this event.
+  release:
+    types: [published]
+# Two runs for the same tag must not publish at the same time.
+concurrency:
+  group: publish-npm-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Trusted publishing, npm exchanges this token for a short lived publish token.
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - name: Download release assets
+        run: gh release download "$TAG" --dir release
+      - name: Verify release
+        # Only the archives of the published immutable release are packaged. The
+        # attestation can take a moment to appear after publishing.
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if gh release verify "$TAG"; then
+              for f in release/*; do
+                gh release verify-asset "$TAG" "$f"
+              done
+              (cd release && sha256sum -c SHA256SUMS)
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Release $TAG is not verified as immutable. Check that Immutable releases is enabled in the repository settings."
+          exit 1
+      - name: Build packages
+        run: node scripts/npm/build-packages.mjs --version "${TAG#v}" --assets release --checksums release/SHA256SUMS --out npm-out > npm-dirs.txt
+      - name: Publish packages
+        # The list has the platform packages first and the main package last, so the main
+        # package never points to a version that is missing. Versions that are already
+        # published are skipped, which makes a rerun after a partial failure safe.
+        run: |
+          VERSION="${TAG#v}"
+          case "$VERSION" in
+            *-*) DIST_TAG=next ;;
+            *) DIST_TAG=latest ;;
+          esac
+          for dir in $(cat npm-dirs.txt); do
+            NAME=$(node -p "require('$dir/package.json').name")
+            if LOOKUP=$(npm view "$NAME@$VERSION" version 2>&1); then
+              echo "$NAME@$VERSION is already published."
+              continue
+            elif ! grep -q E404 <<< "$LOOKUP"; then
+              echo "Cannot look up $NAME@$VERSION: $LOOKUP"
+              exit 1
+            fi
+            npm publish "$dir" --provenance --access public --tag "$DIST_TAG"
+          done
