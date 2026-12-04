@@ -6,6 +6,8 @@ OS="$(uname)"
 # convert to standard arch names used in files
 if [ "x${ARCH}" = "xx86_64" ]; then
     ARCH="amd64"
+elif [ "x${ARCH}" = "xaarch64" ]; then
+    ARCH="arm64"
 fi
 
 # convert to standard os names used in files
