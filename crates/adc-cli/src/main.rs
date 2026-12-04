@@ -20,6 +20,11 @@ use cli::{
 use error::CliError;
 use pipeline::BackendSpec;
 
+// The default musl allocator is slow under multithreaded load, so musl builds use mimalloc.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub(crate) fn install_crypto_provider() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }

@@ -340,19 +340,29 @@ async fn write_backend_status(client: &Client, key: &GroupKey, status: &ADCBacke
     Ok(())
 }
 
-async fn shutdown_signal() {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
-    let terminated = async {
-        match term.as_mut() {
-            Some(signal) => {
-                signal.recv().await;
-            }
-            None => std::future::pending::<()>().await,
+/// Resolves on SIGTERM. Windows has no SIGTERM, so only Ctrl+C stops the controller there.
+#[cfg(unix)]
+async fn terminated() {
+    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        Ok(mut signal) => {
+            signal.recv().await;
         }
-    };
+        Err(error) => {
+            tracing::warn!(%error, "cannot listen for SIGTERM, only Ctrl+C will stop the controller");
+            std::future::pending::<()>().await
+        }
+    }
+}
+
+#[cfg(not(unix))]
+async fn terminated() {
+    std::future::pending::<()>().await
+}
+
+async fn shutdown_signal() {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {},
-        _ = terminated => {},
+        _ = terminated() => {},
     }
 }
 
@@ -958,5 +968,22 @@ mod tests {
         assert_eq!(states.keys().cloned().collect::<Vec<_>>(), vec![key("a"), key("b")]);
         pass(&ctx, arcs(&both[..1]), vec![be("a")], &mut states, &Force::None).await.unwrap();
         assert_eq!(states.keys().cloned().collect::<Vec<_>>(), vec![key("a")]);
+    }
+
+    /// Both signals run in one test, because a signal raised by a parallel test would reach
+    /// every registered listener in the process.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_signal_resolves_on_sigterm_and_sigint() {
+        for signal in [libc::SIGTERM, libc::SIGINT] {
+            let waiting = tokio::spawn(shutdown_signal());
+            // The listeners register on their first poll, so let the task run before raising.
+            tokio::task::yield_now().await;
+            assert!(unsafe { libc::raise(signal) } == 0);
+            tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+                .await
+                .unwrap_or_else(|_| panic!("shutdown_signal did not resolve on signal {signal}"))
+                .unwrap();
+        }
     }
 }

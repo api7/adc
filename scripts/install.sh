@@ -6,6 +6,8 @@ OS="$(uname)"
 # convert to standard arch names used in files
 if [ "x${ARCH}" = "xx86_64" ]; then
     ARCH="amd64"
+elif [ "x${ARCH}" = "xaarch64" ]; then
+    ARCH="arm64"
 fi
 
 # convert to standard os names used in files
@@ -13,6 +15,15 @@ if [ "x${OS}" = "xDarwin" ]; then
     OS="darwin"
 else
     OS="linux"
+    # Pick the build by the libc of the system. ldd belongs to the system libc, so a glibc host that merely
+    # has musl installed keeps its glibc build. Without ldd, a musl loader and no glibc loader means musl.
+    if command -v ldd >/dev/null 2>&1; then
+        if ldd --version 2>&1 | grep -qi musl; then
+            OS="linux_musl"
+        fi
+    elif ls /lib/ld-musl-*.so.1 >/dev/null 2>&1 && ! { ls /lib/ld-linux-*.so.* || ls /lib64/ld-linux-*.so.*; } >/dev/null 2>&1; then
+        OS="linux_musl"
+    fi
 fi
 
 # either specify the version in an environment variable or get the latest from GitHub
@@ -38,9 +49,21 @@ URL="https://github.com/api7/adc/releases/download/v${ADC_VERSION}/${FILENAME}"
 printf "Downloading ADC v${ADC_VERSION} for ${OS} ${ARCH}..."
 # printf "Download URL: %s\n" "$URL"
 
-curl -L -s ${URL} -o ${PWD}/adc.tar.gz
-if [ $? -ne 0 ]; then
-    echo "Error downloading ADC. Please check your internet connection and try again."
+curl -f -L -s ${URL} -o ${PWD}/adc.tar.gz
+STATUS=$?
+# When this version has no musl build, a musl system with a glibc compatibility layer can use the glibc build.
+if [ ${STATUS} -ne 0 ] && [ "x${OS}" = "xlinux_musl" ] && { ls /lib/ld-linux-*.so.* || ls /lib64/ld-linux-*.so.*; } >/dev/null 2>&1; then
+    OS="linux"
+    FILENAME="adc_${ADC_VERSION}_${OS}_${ARCH}.tar.gz"
+    URL="https://github.com/api7/adc/releases/download/v${ADC_VERSION}/${FILENAME}"
+    printf "\nNo musl build found, trying ${FILENAME}..."
+    curl -f -L -s ${URL} -o ${PWD}/adc.tar.gz
+    STATUS=$?
+fi
+if [ ${STATUS} -ne 0 ]; then
+    rm -f "${PWD}/adc.tar.gz"
+    printf "\nError downloading ${FILENAME} from ${URL}.\n"
+    echo "Please check your internet connection. This version may also have no build for this platform."
     exit 1
 fi
 

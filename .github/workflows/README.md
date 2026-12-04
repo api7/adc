@@ -11,7 +11,7 @@ Only the release related workflows are described here.
 | Rust | `adc_<version>_<os>_<arch>.{tar.gz,zip}` | `adc` |
 | Rust debug info | `adc_<version>_<os>_<arch>_debuginfo.{tar.gz,zip}` | `adc.debug` (Linux), `adc.dSYM` (macOS), `adc.pdb` (Windows) |
 
-- `<os>` is `linux`, `darwin` or `windows`, `<arch>` is `amd64` or `arm64`.
+- `<os>` is `linux`, `linux_musl`, `darwin` or `windows`, `<arch>` is `amd64` or `arm64`. `linux_musl` is the static musl build described in [Linux musl static binary](#linux-musl-static-binary), the `linux` archives are the glibc build.
 - The `check-release` job is the only place that decides the version. It runs `cargo metadata` and reads the version of `adc-cli`, which inherits it from `[workspace.package]` in `Cargo.toml`, so bump that first. Every other job takes it from the job's `version` output. The release tag is `v<version>`. The job runs on `ubuntu-latest` because it needs `cargo`, which `ubuntu-slim` does not have.
 - Pull requests with the `test/build` label build the same archives and upload them as workflow artifacts. They never create a release, `draft-release` only runs for pushes.
 
@@ -19,8 +19,17 @@ Only the release related workflows are described here.
 
 - The Linux job builds inside `almalinux:8` (glibc 2.28) so the binary runs on any glibc 2.28 or newer system. The `Check glibc floor` step fails when the binary references a newer `GLIBC_*` symbol version, which can happen after a toolchain or dependency change.
 - `adc-linux-smoke` runs the built binary in Debian 11, Debian 12, Ubuntu 22.04 and Ubuntu 24.04 containers for both architectures. `draft-release` waits for it, so a failure blocks the release.
-- The binary is not static. Alpine and other musl systems need a glibc compatibility layer, which is not a supported target.
+- The binary is not static. Alpine and other musl systems use the [musl build](#linux-musl-static-binary) instead.
 - The Linux job uses a container, so it can only use the JavaScript actions and shell tools available in that image. Install extra tools in the `Install build dependencies` step.
+
+### Linux musl static binary
+
+- `adc-linux-musl` builds `x86_64-unknown-linux-musl` on `ubuntu-latest` and `aarch64-unknown-linux-musl` on `ubuntu-24.04-arm`, directly on the runner without a container. The result is a static binary that runs on any Linux distribution, including Alpine.
+- The musl libc linked into the binary comes from the Rust toolchain, so `rustup update stable` is what keeps it current. `musl-tools` only provides `musl-gcc` and the headers that cc-rs uses to compile the C dependencies (`aws-lc-sys` and `libmimalloc-sys`), its musl version can differ from the linked one, with no known effect.
+- The `adc-cli` crate uses `mimalloc` as the global allocator on musl targets only, because the default musl allocator is slow under multithreaded load. glibc builds do not contain it. DNS resolution is not changed and follows the default behavior of the libraries.
+- The `Check static linking` step fails when the binary has a program interpreter or a `NEEDED` entry, which can happen after a toolchain or dependency change.
+- The workflow artifact is named `adc_linux_musl_<arch>`. It must differ from the glibc `adc_linux_<arch>`, because artifact names are unique within a workflow run.
+- `adc-linux-musl-smoke` runs the built binary in Alpine 3.23 and Debian 12 containers for both architectures. Besides `--version` and `--help` it lints a small configuration, which runs the multithreaded runtime and the validation code on top of `mimalloc`. `draft-release` waits for it, so a failure blocks the release.
 
 ## Cutting a release
 
