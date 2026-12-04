@@ -30,17 +30,42 @@ fn apisix_version() -> semver::Version {
     }
 }
 
-fn scratch_dir(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("e2e_cli_apisix_{name}"));
+/// A fresh scratch directory, removed when the value drops. The process id
+/// keeps concurrent `cargo test` runs apart.
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch_dir(name: &str) -> Scratch {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("e2e_cli_apisix_{}_{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    Scratch(dir)
 }
 
 /// Runs `adc <subcommand> <args>` against the live gateway, with the server
-/// and token passed through the environment the way a deployment would.
+/// and token passed through the environment the way a deployment would. Any
+/// `ADC_*` variable of the developer is dropped first.
 fn adc(dir: &Path, subcommand: &str, args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_adc"));
+    for (key, _) in std::env::vars() {
+        if key.starts_with("ADC_") {
+            command.env_remove(key);
+        }
+    }
     command
         .arg(subcommand)
         .args(args)

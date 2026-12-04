@@ -41,11 +41,30 @@ paths:
 
 /// A fresh scratch directory, which doubles as the working directory of the
 /// spawned process so files such as `diff.yaml` never land in the repository.
-fn scratch_dir(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("cli_offline_{name}"));
+/// The process id keeps concurrent `cargo test` runs apart, and the directory
+/// is removed when the value drops.
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch_dir(name: &str) -> Scratch {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("cli_offline_{}_{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    Scratch(dir)
 }
 
 fn write_file(dir: &std::path::Path, name: &str, content: &str) -> PathBuf {
@@ -54,17 +73,21 @@ fn write_file(dir: &std::path::Path, name: &str, content: &str) -> PathBuf {
     path
 }
 
-/// Runs `adc` with a clean environment so the developer's own `ADC_*`
+/// An `adc` command with a clean environment, so the developer's own `ADC_*`
 /// variables cannot leak into a test.
-fn adc(dir: &std::path::Path, args: &[&str]) -> Output {
+fn command(dir: &std::path::Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_adc"));
-    command.args(args).current_dir(dir);
+    command.current_dir(dir);
     for (key, _) in std::env::vars() {
         if key.starts_with("ADC_") {
             command.env_remove(key);
         }
     }
-    command.output().expect("failed to run the adc binary")
+    command
+}
+
+fn adc(dir: &std::path::Path, args: &[&str]) -> Output {
+    command(dir).args(args).output().expect("failed to run the adc binary")
 }
 
 fn stdout(output: &Output) -> String {
@@ -241,10 +264,9 @@ fn ping_reads_the_server_and_token_from_the_environment() {
     let dir = scratch_dir("ping_env");
     let server = spawn_ok_stub();
 
-    let mut command = Command::new(env!("CARGO_BIN_EXE_adc"));
+    let mut command = command(&dir);
     command
         .arg("ping")
-        .current_dir(&dir)
         .env("ADC_SERVER", &server)
         .env("ADC_TOKEN", "secret");
     let output = command.output().unwrap();
