@@ -15,7 +15,7 @@ if [ "x${OS}" = "xDarwin" ]; then
     OS="darwin"
 else
     OS="linux"
-    # Every musl system ships its loader here. The musl build is static, so a wrong guess is harmless.
+    # musl systems ship their loader here. The musl build is static, so it also runs on glibc systems.
     if ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
         OS="linux_musl"
     fi
@@ -56,8 +56,8 @@ if [ ${STATUS} -ne 0 ] && [ "x${OS}" = "xlinux_musl" ] && { ls /lib/ld-linux-*.s
     STATUS=$?
 fi
 if [ ${STATUS} -ne 0 ]; then
-    rm -f ${PWD}/adc.tar.gz
-    echo "Error downloading ${FILENAME} from ${URL}."
+    rm -f "${PWD}/adc.tar.gz"
+    printf "\nError downloading ${FILENAME} from ${URL}.\n"
     echo "Please check your internet connection. This version may also have no build for this platform."
     exit 1
 fi

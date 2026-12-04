@@ -177,6 +177,7 @@ jobs:
         run: cargo build --release -p adc-cli --target ${{ matrix.target }}
 
       - name: Check static linking
+        shell: bash
         run: |
           HEADERS=$(readelf -ldW target/${{ matrix.target }}/release/adc)
           if grep -E 'INTERP|\(NEEDED\)' <<< "$HEADERS"; then

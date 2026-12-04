@@ -25,7 +25,7 @@ Only the release related workflows are described here.
 ### Linux musl static binary
 
 - `adc-linux-musl` builds `x86_64-unknown-linux-musl` on `ubuntu-latest` and `aarch64-unknown-linux-musl` on `ubuntu-24.04-arm`, directly on the runner without a container. The result is a static binary that runs on any Linux distribution, including Alpine.
-- The musl libc linked into the binary comes from the Rust toolchain, so `rustup update stable` is what keeps it current. `musl-tools` only provides `musl-gcc` and the headers that cc-rs uses to compile the C dependencies (`aws-lc-sys` and `libmimalloc-sys`), its musl version does not have to match.
+- The musl libc linked into the binary comes from the Rust toolchain, so `rustup update stable` is what keeps it current. `musl-tools` only provides `musl-gcc` and the headers that cc-rs uses to compile the C dependencies (`aws-lc-sys` and `libmimalloc-sys`), its musl version can differ from the linked one, with no known effect.
 - The `adc-cli` crate uses `mimalloc` as the global allocator on musl targets only, because the default musl allocator is slow under multithreaded load. glibc builds do not contain it. DNS resolution is not changed and follows the default behavior of the libraries.
 - The `Check static linking` step fails when the binary has a program interpreter or a `NEEDED` entry, which can happen after a toolchain or dependency change.
 - The workflow artifact is named `adc_linux_musl_<arch>`. It must differ from the glibc `adc_linux_<arch>`, because artifact names are unique within a workflow run.
