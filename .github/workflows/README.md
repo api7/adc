@@ -33,7 +33,7 @@ Only the release related workflows are described here.
 
 ### npm packages
 
-- `npm-packages` in `release.yaml` builds the npm packages from the archives of the run and installs them with npm and pnpm on glibc and in an Alpine container. `draft-release` waits for it. It runs for pull requests with the `test/build` label too, with the version `0.0.0-pr.<number>`.
+- `npm-packages` in `release.yaml` builds the npm packages from the archives of the run and installs them with npm and pnpm on glibc and in an Alpine container, and `npm-smoke` repeats the installation on Linux arm64, macOS arm64 and Windows. `draft-release` waits for both. It runs for pull requests with the `test/build` label too, with the version `0.0.0-pr.<number>`.
 - `publish-npm.yaml` runs when a release is published, verifies it and publishes the packages. It is not part of `release.yaml`, because the release is published by a person after the workflow ends.
 - The file name `publish-npm.yaml` is part of the trusted publisher configuration on npmjs.com. Do not rename it without recreating that configuration. The packages, the first publish by hand and the trust configuration are described in [npm](../../scripts/npm/README.md).
 
@@ -41,7 +41,7 @@ Only the release related workflows are described here.
 
 1. Merge the change that bumps `version` under `[workspace.package]` in `Cargo.toml` to `main`.
 2. The workflow runs for that push. The `check-release` job looks for the tag `v<version>` and for a draft release of the same name. When neither exists, the build jobs and `draft-release` run. Otherwise only `check-release` runs, which takes seconds.
-3. When it finishes, open the draft release `v<version>`, check the assets and the target commit, and publish it from the GitHub UI. Publishing creates the tag at the target commit. Publishing also starts `publish-npm.yaml`. No tag is pushed by hand, and the workflow does not run again on the new tag because it only listens to `main`.
+3. When it finishes, open the draft release `v<version>`, check the assets and the target commit, and publish it from the GitHub UI. Publishing creates the tag at the target commit. No tag is pushed by hand. `release.yaml` does not run again on the new tag because it only listens to `main`. Publishing starts `publish-npm.yaml`, which listens to published releases, so a tag pushed on its own does not start it.
 4. Run `gh release verify <tag>` to check the result.
 
 - The draft is pinned to the commit that first triggered it. Commits merged to `main` while the draft waits do not change it, because the draft already exists. To release a later commit instead, delete the draft and re-run the `Release` run of that commit from the Actions page.

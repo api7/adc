@@ -36,7 +36,8 @@ The version has to be semver. Release workflow runs for pull requests use `0.0.0
 ## Tests
 
 - `node --test "scripts/npm/test/*.test.mjs"` covers the platform table, libc detection, the build script and the launcher with `install.js` against fake binaries. The `npm` job in `unit.yaml` runs it.
-- `smoke-test.sh` installs the packed packages into clean projects with npm, npm with `--ignore-scripts` and pnpm 10, and runs `adc --version`. The `npm-packages` job in `release.yaml` runs it with the real archives on glibc and in an Alpine container for musl, so a broken package blocks the draft release.
+- `smoke-test.sh` installs the packed packages with npm, npm with `--ignore-scripts`, pnpm 10 and a global npm install, and runs `adc --version`. It expects the native binary after a normal install and the launcher after `--ignore-scripts`, pnpm and on Windows.
+- The `npm-packages` job in `release.yaml` runs it with the real archives on glibc and in an Alpine container for musl, and `npm-smoke` runs it on Linux arm64, macOS arm64 and Windows x64 and arm64. `draft-release` waits for both, so a broken package blocks the draft release. Linux x64 and macOS x64 are the only platforms whose package is built but never installed in CI.
 
 ## Publishing
 

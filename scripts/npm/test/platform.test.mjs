@@ -35,7 +35,7 @@ test('detectLibc reads the glibc runtime version from the process report', () =>
   assert.equal(detectLibc('linux', report({ glibcVersionRuntime: '2.28' })), 'glibc');
   assert.equal(detectLibc('linux', report({})), 'musl');
   assert.equal(detectLibc('darwin', report({})), null);
-  assert.equal(detectLibc('linux', undefined), 'glibc');
+  assert.equal(detectLibc('linux', null), 'glibc');
 });
 
 test('findBinary falls back to the next candidate and returns null when none is installed', () => {
