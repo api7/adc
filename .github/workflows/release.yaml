@@ -22,7 +22,7 @@ jobs:
     # Built on EL8 so the binary only needs glibc 2.28 or newer at runtime.
     container: almalinux:8
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Install build dependencies
         run: |
@@ -81,14 +81,6 @@ jobs:
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.debug
 
-      - name: Upload adc to GitHub release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}.tar.gz
-            release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}_debuginfo.tar.gz
-
       - name: Upload adc artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -136,7 +128,7 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,17 +161,8 @@ jobs:
           Compress-Archive -Path "$binDir/adc.exe" -DestinationPath "release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}.zip"
           Compress-Archive -Path "$binDir/adc.pdb" -DestinationPath "release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}_debuginfo.zip"
 
-      - name: Upload adc to GitHub release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}.zip
-            release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}_debuginfo.zip
-
       - name: Upload adc artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'pull_request'
         with:
           name: adc_windows_${{ matrix.arch }}
           path: |
@@ -199,7 +182,7 @@ jobs:
             arch: amd64
     runs-on: macos-26
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -234,20 +217,79 @@ jobs:
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.dSYM
 
-      - name: Upload adc to GitHub release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}.tar.gz
-            release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}_debuginfo.tar.gz
-
       - name: Upload adc artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'pull_request'
         with:
           name: adc_darwin_${{ matrix.arch }}
           path: |
             release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}.tar.gz
             release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}_debuginfo.tar.gz
           if-no-files-found: error
+
+  # The workflow only prepares a draft release. A person reviews the draft and publishes
+  # it from the GitHub UI. A published immutable release cannot be changed, so every
+  # check that can fail has to run here, before anyone publishes.
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [adc-linux, adc-linux-smoke, adc-windows, adc-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify tag matches Cargo version
+        run: |
+          CARGO_VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          echo "RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          if [ "$CARGO_VERSION" != "${TAG#v}" ]; then
+            echo "Tag version ${TAG#v} does not match Cargo.toml version $CARGO_VERSION"
+            exit 1
+          fi
+      - name: Download adc artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: adc_*
+          merge-multiple: true
+          path: release
+      - name: Check release assets
+        # The list is authoritative. A missing or an unexpected file fails the job,
+        # because nothing can be added to or removed from the release after publishing.
+        run: |
+          expected=()
+          for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
+            expected+=("adc_${RELEASE_VERSION}_${platform}.tar.gz" "adc_${RELEASE_VERSION}_${platform}_debuginfo.tar.gz")
+          done
+          for platform in windows_amd64 windows_arm64; do
+            expected+=("adc_${RELEASE_VERSION}_${platform}.zip" "adc_${RELEASE_VERSION}_${platform}_debuginfo.zip")
+          done
+          printf '%s\n' "${expected[@]}" | sort > expected.txt
+          (cd release && ls -1 | sort) | diff expected.txt -
+      - name: Generate checksums
+        run: |
+          cd release
+          sha256sum adc_* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create or update draft release
+        # An existing draft is reused and never deleted, because deleting a release
+        # under Immutable releases can retire its tag name for good.
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != true ]; then
+              echo "Release $TAG is already published and cannot be changed."
+              exit 1
+            fi
+            gh release upload "$TAG" release/* --clobber
+          else
+            gh release create "$TAG" release/* --draft --verify-tag --title "$TAG" --notes ""
+          fi
+      - name: Check draft assets
+        # Catches leftovers from an earlier run of the same draft.
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > draft.txt
+          (cd release && ls -1 | sort) | diff - draft.txt

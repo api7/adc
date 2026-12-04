@@ -4,7 +4,7 @@ Only the release related workflows are described here.
 
 ## Release artifacts
 
-`release.yaml` runs on `v*.*.*` tags and uploads archives to the GitHub release.
+`release.yaml` runs on `v*.*.*` tags. The build jobs upload their archives as workflow artifacts, and the `draft-release` job turns them into a draft GitHub release. See [Immutable releases](#immutable-releases).
 
 | Implementation | Archive name | Binary inside |
 |---|---|---|
@@ -12,15 +12,31 @@ Only the release related workflows are described here.
 | Rust debug info | `adc_<version>_<os>_<arch>_debuginfo.{tar.gz,zip}` | `adc.debug` (Linux), `adc.dSYM` (macOS), `adc.pdb` (Windows) |
 
 - `<os>` is `linux`, `darwin` or `windows`, `<arch>` is `amd64` or `arm64`.
-- The version comes from the tag. The Linux job fails the release when the tag does not match `version` under `[workspace.package]` in `Cargo.toml`, so bump that first.
-- Pull requests with the `test/build` label build only the Rust archives and upload them as workflow artifacts.
+- The version comes from the tag. The Linux build job and `draft-release` fail the release when the tag does not match `version` under `[workspace.package]` in `Cargo.toml`, so bump that first.
+- Pull requests with the `test/build` label build the same archives and upload them as workflow artifacts. They never create a release.
 
 ### Linux glibc floor
 
 - The Linux job builds inside `almalinux:8` (glibc 2.28) so the binary runs on any glibc 2.28 or newer system. The `Check glibc floor` step fails when the binary references a newer `GLIBC_*` symbol version, which can happen after a toolchain or dependency change.
-- `adc-linux-smoke` runs the built binary in Debian 11, Debian 12, Ubuntu 22.04 and Ubuntu 24.04 containers for both architectures. It runs after the archives are uploaded, so a failure does not block the upload.
+- `adc-linux-smoke` runs the built binary in Debian 11, Debian 12, Ubuntu 22.04 and Ubuntu 24.04 containers for both architectures. `draft-release` waits for it, so a failure blocks the release.
 - The binary is not static. Alpine and other musl systems need a glibc compatibility layer, which is not a supported target.
 - The Linux job uses a container, so it can only use the JavaScript actions and shell tools available in that image. Install extra tools in the `Install build dependencies` step.
+
+## Immutable releases
+
+The repository must have Immutable releases enabled in its settings (Settings, General, Releases) before a release tag is pushed. Once an immutable release is published, its assets and tag can no longer be added, replaced, deleted or moved. Only the title, notes and pre-release flag stay editable. The setting applies to releases published after it is turned on, and turning it off does not unlock releases that already exist. It can only be changed by a repository admin.
+
+- Build jobs must not touch the release. They only upload workflow artifacts named `adc_<os>_<arch>`. `draft-release` is the only job that creates the release, and it only creates a draft. A person publishes the draft from the GitHub UI after reviewing it.
+- `draft-release` uploads every archive plus `SHA256SUMS`, then compares the draft's asset list with what it uploaded.
+- Everything that can fail has to run before the draft is published. A release that is published with a wrong or incomplete asset set cannot be repaired, the only way out is a new version.
+- A draft and its tag are not protected. Publishing is the point of no return. Deleting a published immutable release does not free its tag name, so never delete a release to retry. Rerunning the job on the same tag reuses the existing draft and replaces its assets, it does not delete it.
+- The `Check release assets` step holds the exact list of expected archives and fails on both a missing and an unexpected file. When a new platform or archive is added, update that list in the same change.
+- Publishing happens outside the workflow, so nothing verifies the result automatically. After publishing, run `gh release verify <tag>` and `gh release verify-asset <tag> <file>`. Both fail when the release has no attestation, which is also what happens when the repository setting is off.
+
+### Testing the release flow
+
+- Push a `v*.*.*` tag on a commit whose `Cargo.toml` version matches it. The job stops at the draft, so it is safe to try on the real repository: delete the draft and the tag afterwards. Do not publish a test draft.
+- To exercise publishing and verification as well, use a throwaway repository with Immutable releases enabled. A test tag published there is burned, which does not matter there.
 
 ## Docker images
 
