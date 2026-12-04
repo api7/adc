@@ -16,12 +16,12 @@ if [ "x${OS}" = "xDarwin" ]; then
 else
     OS="linux"
     # Pick the build by the libc of the system. ldd belongs to the system libc, so a glibc host that merely
-    # has musl installed keeps its glibc build. Without ldd, a musl loader file decides.
+    # has musl installed keeps its glibc build. Without ldd, a musl loader and no glibc loader means musl.
     if command -v ldd >/dev/null 2>&1; then
         if ldd --version 2>&1 | grep -qi musl; then
             OS="linux_musl"
         fi
-    elif ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
+    elif ls /lib/ld-musl-*.so.1 >/dev/null 2>&1 && ! { ls /lib/ld-linux-*.so.* || ls /lib64/ld-linux-*.so.*; } >/dev/null 2>&1; then
         OS="linux_musl"
     fi
 fi
