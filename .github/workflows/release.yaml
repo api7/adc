@@ -55,12 +55,18 @@ jobs:
             echo "needed=$HAS_LABEL" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then
+          # Only a 404 means the tag is absent. Any other failure stops the job, so a
+          # lookup error is never read as "nothing exists yet".
+          if TAG_REF=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" 2>&1); then
             echo "Tag $TAG exists, nothing to release."
             echo "needed=false" >> "$GITHUB_OUTPUT"
             exit 0
+          elif ! grep -q "HTTP 404" <<< "$TAG_REF"; then
+            echo "Cannot look up tag $TAG: $TAG_REF"
+            exit 1
           fi
-          if [ -n "$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName")" ]; then
+          DRAFTS=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName")
+          if [ -n "$DRAFTS" ]; then
             echo "Draft release $TAG exists, waiting for it to be published."
             echo "needed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -305,11 +311,15 @@ jobs:
         # is published. The checks repeat what check-release decided, because a second
         # draft for the same tag would be accepted by GitHub.
         run: |
-          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then
+          if TAG_REF=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" 2>&1); then
             echo "Tag $TAG already exists."
             exit 1
+          elif ! grep -q "HTTP 404" <<< "$TAG_REF"; then
+            echo "Cannot look up tag $TAG: $TAG_REF"
+            exit 1
           fi
-          if [ -n "$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName")" ]; then
+          DRAFTS=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName")
+          if [ -n "$DRAFTS" ]; then
             echo "Draft release $TAG already exists."
             exit 1
           fi

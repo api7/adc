@@ -34,6 +34,7 @@ Only the release related workflows are described here.
 - Pushes are serialized by a concurrency group, so two quick merges cannot both decide that the same version is unreleased. GitHub keeps only one waiting run per group, so of several queued pushes only the latest is checked.
 - A version that was never released triggers a release as soon as it lands on `main`, so a mistaken version bump creates a draft. Nothing is released until someone publishes it, delete the draft to drop it.
 - `check-release` needs `contents: write` because drafts are only visible to a token with write access.
+- Lookups of the tag and of the draft stop the job when they fail. Only an HTTP 404 on the tag counts as absent, and the draft list is captured before it is tested, so an API error is never read as "nothing exists yet" and cannot lead to a second draft.
 
 ## Immutable releases
 
