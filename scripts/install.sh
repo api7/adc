@@ -15,6 +15,10 @@ if [ "x${OS}" = "xDarwin" ]; then
     OS="darwin"
 else
     OS="linux"
+    # Every musl system ships its loader here. The musl build is static, so a wrong guess is harmless.
+    if ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
+        OS="linux_musl"
+    fi
 fi
 
 # either specify the version in an environment variable or get the latest from GitHub
