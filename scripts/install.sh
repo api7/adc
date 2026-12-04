@@ -15,8 +15,13 @@ if [ "x${OS}" = "xDarwin" ]; then
     OS="darwin"
 else
     OS="linux"
-    # musl systems ship their loader here. The musl build is static, so it also runs on glibc systems.
-    if ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
+    # Pick the build by the libc of the system. ldd belongs to the system libc, so a glibc host that merely
+    # has musl installed keeps its glibc build. Without ldd, a musl loader file decides.
+    if command -v ldd >/dev/null 2>&1; then
+        if ldd --version 2>&1 | grep -qi musl; then
+            OS="linux_musl"
+        fi
+    elif ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
         OS="linux_musl"
     fi
 fi
@@ -46,7 +51,7 @@ printf "Downloading ADC v${ADC_VERSION} for ${OS} ${ARCH}..."
 
 curl -f -L -s ${URL} -o ${PWD}/adc.tar.gz
 STATUS=$?
-# A glibc host can also have a musl loader installed. When this version has no musl build, use the glibc build there.
+# When this version has no musl build, a musl system with a glibc compatibility layer can use the glibc build.
 if [ ${STATUS} -ne 0 ] && [ "x${OS}" = "xlinux_musl" ] && { ls /lib/ld-linux-*.so.* || ls /lib64/ld-linux-*.so.*; } >/dev/null 2>&1; then
     OS="linux"
     FILENAME="adc_${ADC_VERSION}_${OS}_${ARCH}.tar.gz"
