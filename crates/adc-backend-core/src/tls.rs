@@ -1,4 +1,11 @@
+use std::time::Duration;
+
 use adc_sdk::BackendError;
+
+/// Idle pooled connections are dropped after this long. It stays below the
+/// 60s nginx `keepalive_timeout` that APISIX admin servers use by default, so
+/// the client never reuses a connection the server is about to close.
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(50);
 
 /// TLS options for connecting to a backend's admin API. Mirrors what the CLI
 /// previously built into per-request Node `http(s).Agent` instances (custom
@@ -27,6 +34,8 @@ impl TlsConfig {
     }
 
     pub(crate) fn apply(&self, mut builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, BackendError> {
+        builder = builder.pool_idle_timeout(POOL_IDLE_TIMEOUT);
+
         if self.skip_verify {
             builder = builder.danger_accept_invalid_certs(true);
         }
@@ -88,6 +97,11 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgO3caXwd/kpykMTTw\n\
 +IoxA9NXadu2yhvQXw/rxkgjhZChRANCAARVo3/XuhOYfghuoLbag2VJvGofvgPY\n\
 tXcdh4oFCmXB1MOupxSI3DqCFvMJc/QeH92Nz/qWvLW7TEWRCo2/Bay1\n\
 -----END PRIVATE KEY-----\n";
+
+    #[test]
+    fn pool_idle_timeout_is_below_the_default_nginx_keepalive_timeout() {
+        assert!(POOL_IDLE_TIMEOUT < Duration::from_secs(60));
+    }
 
     #[test]
     fn a_client_cert_without_a_key_is_rejected() {
