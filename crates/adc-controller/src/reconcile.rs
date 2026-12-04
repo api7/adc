@@ -347,7 +347,10 @@ async fn terminated() {
         Ok(mut signal) => {
             signal.recv().await;
         }
-        Err(_) => std::future::pending::<()>().await,
+        Err(error) => {
+            tracing::warn!(%error, "cannot listen for SIGTERM, only Ctrl+C will stop the controller");
+            std::future::pending::<()>().await
+        }
     }
 }
 
@@ -965,5 +968,22 @@ mod tests {
         assert_eq!(states.keys().cloned().collect::<Vec<_>>(), vec![key("a"), key("b")]);
         pass(&ctx, arcs(&both[..1]), vec![be("a")], &mut states, &Force::None).await.unwrap();
         assert_eq!(states.keys().cloned().collect::<Vec<_>>(), vec![key("a")]);
+    }
+
+    /// Both signals run in one test, because a signal raised by a parallel test would reach
+    /// every registered listener in the process.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_signal_resolves_on_sigterm_and_sigint() {
+        for signal in [libc::SIGTERM, libc::SIGINT] {
+            let waiting = tokio::spawn(shutdown_signal());
+            // The listeners register on their first poll, so let the task run before raising.
+            tokio::task::yield_now().await;
+            assert!(unsafe { libc::raise(signal) } == 0);
+            tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+                .await
+                .unwrap_or_else(|_| panic!("shutdown_signal did not resolve on signal {signal}"))
+                .unwrap();
+        }
     }
 }

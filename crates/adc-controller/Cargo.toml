@@ -32,3 +32,6 @@ async-trait = { workspace = true }
 
 [dev-dependencies]
 tracing-subscriber = "0.3"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

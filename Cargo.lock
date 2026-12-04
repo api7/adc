@@ -141,6 +141,7 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "kube-lease-manager",
+ "libc",
  "schemars",
  "semver",
  "serde",
