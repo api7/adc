@@ -29,7 +29,7 @@ Only the release related workflows are described here.
 - The `adc-cli` crate uses `mimalloc` as the global allocator on musl targets only, because the default musl allocator is slow under multithreaded load. glibc builds do not contain it. DNS resolution is not changed and follows the default behavior of the libraries.
 - The `Check static linking` step fails when the binary has a program interpreter or a `NEEDED` entry, which can happen after a toolchain or dependency change.
 - The workflow artifact is named `adc_linux_musl_<arch>`. It must differ from the glibc `adc_linux_<arch>`, because artifact names are unique within a workflow run.
-- `adc-linux-musl-smoke` runs the built binary in Alpine 3.23 and Debian 12 containers for both architectures. It runs after the archives are uploaded, so a failure does not block the upload.
+- `adc-linux-musl-smoke` runs the built binary in Alpine 3.23 and Debian 12 containers for both architectures. Besides `--version` and `--help` it lints a small configuration, which runs the multithreaded runtime and the validation code on top of `mimalloc`. It runs after the archives are uploaded, so a failure does not block the upload.
 
 ## Docker images
 

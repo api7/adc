@@ -241,6 +241,26 @@ jobs:
           mkdir bin
           tar -xzf adc_*_linux_musl_${{ matrix.arch }}.tar.gz -C bin
           docker run --rm -v "$PWD/bin:/opt/adc:ro" ${{ matrix.image }} sh -c '/opt/adc/adc --version && /opt/adc/adc --help > /dev/null'
+      # Linting parses and validates a configuration on the multithreaded runtime, which exercises the allocator.
+      - name: Lint a sample configuration in ${{ matrix.image }}
+        run: |
+          cat > bin/adc.yaml <<'EOF'
+          services:
+            - name: smoke
+              upstream:
+                scheme: http
+                nodes:
+                  - host: 127.0.0.1
+                    port: 80
+                    weight: 100
+              routes:
+                - name: smoke-route
+                  uris:
+                    - /smoke
+                  methods:
+                    - GET
+          EOF
+          docker run --rm -v "$PWD/bin:/opt/adc:ro" ${{ matrix.image }} /opt/adc/adc lint -f /opt/adc/adc.yaml
 
   adc-windows:
     if: startsWith(github.ref, 'refs/tags/') || contains(github.event.pull_request.labels.*.name, 'test/build')
