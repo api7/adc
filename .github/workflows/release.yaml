@@ -1,15 +1,84 @@
 name: Release
 on:
+  # Every commit that lands on main is checked for an unreleased version. The release tag
+  # is created later, when the draft release is published from the GitHub UI.
   push:
-    tags:
-      - "v*.*.*"
+    branches:
+      - main
+  # Pull requests only build and test the archives. They never create a release.
   pull_request:
     branches:
       - main
     types: [opened, synchronize, reopened, labeled]
+# Two pushes to main must not both decide that the same version is unreleased.
+concurrency:
+  group: release-${{ github.event_name == 'push' && 'main' || github.ref }}
+  cancel-in-progress: false
 jobs:
+  # Decides whether this run builds, and with which version. cargo metadata resolves the
+  # version of the released package. A pull request builds when it carries the test/build
+  # label. On main, a release is needed when the version has neither a tag nor a draft yet.
+  # A draft is only visible to a token with write access, which only the check step gets.
+  check-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "version=pr-${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+          else
+            VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "adc-cli") | .version')
+            if [ -z "$VERSION" ]; then
+              echo "Cannot read the adc-cli version from cargo metadata"
+              exit 1
+            fi
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ steps.version.outputs.version }}
+          HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'test/build') }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "needed=$HAS_LABEL" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only a 404 means the tag is absent. Any other failure stops the job, so a
+          # lookup error is never read as "nothing exists yet".
+          if TAG_REF=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" 2>&1); then
+            echo "Tag $TAG exists, nothing to release."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          elif ! grep -q "HTTP 404" <<< "$TAG_REF"; then
+            echo "Cannot look up tag $TAG: $TAG_REF"
+            exit 1
+          fi
+          DRAFTS=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName")
+          if [ -n "$DRAFTS" ]; then
+            echo "Draft release $TAG exists, waiting for it to be published."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Version $TAG has no tag and no draft, preparing the release."
+          echo "needed=true" >> "$GITHUB_OUTPUT"
+
   adc-linux:
-    if: startsWith(github.ref, 'refs/tags/') || contains(github.event.pull_request.labels.*.name, 'test/build')
+    if: needs.check-release.outputs.needed == 'true'
+    needs: check-release
+    env:
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -22,7 +91,7 @@ jobs:
     # Built on EL8 so the binary only needs glibc 2.28 or newer at runtime.
     container: almalinux:8
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Install build dependencies
         run: |
@@ -31,23 +100,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup release flow
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "RELEASE_VERSION=${GITHUB_REF#refs/*/v}" >> $GITHUB_ENV
-          else
-            echo "RELEASE_VERSION=pr-${{ github.event.pull_request.number }}" >> $GITHUB_ENV
-          fi
-
-      - name: Verify tag matches Cargo version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          CARGO_VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          if [ "$CARGO_VERSION" != "$RELEASE_VERSION" ]; then
-            echo "Tag version $RELEASE_VERSION does not match Cargo.toml version $CARGO_VERSION"
-            exit 1
-          fi
-
       - name: Setup Rust toolchain
         run: |
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
@@ -80,14 +132,6 @@ jobs:
           BIN_DIR=target/release
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.debug
-
-      - name: Upload adc to GitHub release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}.tar.gz
-            release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}_debuginfo.tar.gz
 
       - name: Upload adc artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -125,7 +169,10 @@ jobs:
           docker run --rm -v "$PWD/bin:/opt/adc:ro" ${{ matrix.image }} sh -c '/opt/adc/adc --version && /opt/adc/adc --help > /dev/null'
 
   adc-linux-musl:
-    if: startsWith(github.ref, 'refs/tags/') || contains(github.event.pull_request.labels.*.name, 'test/build')
+    if: needs.check-release.outputs.needed == 'true'
+    needs: check-release
+    env:
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -138,7 +185,7 @@ jobs:
             target: aarch64-unknown-linux-musl
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: write
+      contents: read
     steps:
       # cc-rs compiles the C dependencies (aws-lc-sys, libmimalloc-sys) with musl-gcc from musl-tools.
       - name: Install build dependencies
@@ -148,23 +195,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup release flow
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "RELEASE_VERSION=${GITHUB_REF#refs/*/v}" >> $GITHUB_ENV
-          else
-            echo "RELEASE_VERSION=pr-${{ github.event.pull_request.number }}" >> $GITHUB_ENV
-          fi
-
-      - name: Verify tag matches Cargo version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          CARGO_VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          if [ "$CARGO_VERSION" != "$RELEASE_VERSION" ]; then
-            echo "Tag version $RELEASE_VERSION does not match Cargo.toml version $CARGO_VERSION"
-            exit 1
-          fi
-
       - name: Setup Rust toolchain
         run: |
           rustup update stable
@@ -198,14 +228,6 @@ jobs:
           BIN_DIR=target/${{ matrix.target }}/release
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_musl_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_musl_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.debug
-
-      - name: Upload adc to GitHub release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            release/adc_${{ env.RELEASE_VERSION }}_linux_musl_${{ matrix.arch }}.tar.gz
-            release/adc_${{ env.RELEASE_VERSION }}_linux_musl_${{ matrix.arch }}_debuginfo.tar.gz
 
       - name: Upload adc artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -263,7 +285,10 @@ jobs:
           docker run --rm -v "$PWD/bin:/opt/adc:ro" ${{ matrix.image }} /opt/adc/adc lint -f /opt/adc/adc.yaml
 
   adc-windows:
-    if: startsWith(github.ref, 'refs/tags/') || contains(github.event.pull_request.labels.*.name, 'test/build')
+    if: needs.check-release.outputs.needed == 'true'
+    needs: check-release
+    env:
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -274,20 +299,11 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup release flow
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "RELEASE_VERSION=${GITHUB_REF#refs/*/v}" >> $GITHUB_ENV
-          else
-            echo "RELEASE_VERSION=pr-${{ github.event.pull_request.number }}" >> $GITHUB_ENV
-          fi
-
       - name: Setup Rust toolchain
         shell: bash
         run: |
@@ -307,17 +323,8 @@ jobs:
           Compress-Archive -Path "$binDir/adc.exe" -DestinationPath "release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}.zip"
           Compress-Archive -Path "$binDir/adc.pdb" -DestinationPath "release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}_debuginfo.zip"
 
-      - name: Upload adc to GitHub release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}.zip
-            release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}_debuginfo.zip
-
       - name: Upload adc artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'pull_request'
         with:
           name: adc_windows_${{ matrix.arch }}
           path: |
@@ -326,7 +333,10 @@ jobs:
           if-no-files-found: error
 
   adc-macos:
-    if: startsWith(github.ref, 'refs/tags/') || contains(github.event.pull_request.labels.*.name, 'test/build')
+    if: needs.check-release.outputs.needed == 'true'
+    needs: check-release
+    env:
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -337,19 +347,11 @@ jobs:
             arch: amd64
     runs-on: macos-26
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup release flow
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "RELEASE_VERSION=${GITHUB_REF#refs/*/v}" >> $GITHUB_ENV
-          else
-            echo "RELEASE_VERSION=pr-${{ github.event.pull_request.number }}" >> $GITHUB_ENV
-          fi
-
       - name: Setup Rust toolchain
         run: |
           rustup update stable
@@ -372,20 +374,74 @@ jobs:
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.dSYM
 
-      - name: Upload adc to GitHub release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}.tar.gz
-            release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}_debuginfo.tar.gz
-
       - name: Upload adc artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'pull_request'
         with:
           name: adc_darwin_${{ matrix.arch }}
           path: |
             release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}.tar.gz
             release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}_debuginfo.tar.gz
           if-no-files-found: error
+
+  # The workflow only prepares a draft release. A person reviews the draft and publishes
+  # it from the GitHub UI. A published immutable release cannot be changed, so every
+  # check that can fail has to run here, before anyone publishes.
+  draft-release:
+    if: github.event_name == 'push'
+    needs: [check-release, adc-linux, adc-linux-smoke, adc-linux-musl, adc-linux-musl-smoke, adc-windows, adc-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
+      TAG: v${{ needs.check-release.outputs.version }}
+    steps:
+      - name: Download adc artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: adc_*
+          merge-multiple: true
+          path: release
+      - name: Check release assets
+        # The list is authoritative. A missing or an unexpected file fails the job,
+        # because nothing can be added to or removed from the release after publishing.
+        run: |
+          expected=()
+          for platform in linux_amd64 linux_arm64 linux_musl_amd64 linux_musl_arm64 darwin_amd64 darwin_arm64; do
+            expected+=("adc_${RELEASE_VERSION}_${platform}.tar.gz" "adc_${RELEASE_VERSION}_${platform}_debuginfo.tar.gz")
+          done
+          for platform in windows_amd64 windows_arm64; do
+            expected+=("adc_${RELEASE_VERSION}_${platform}.zip" "adc_${RELEASE_VERSION}_${platform}_debuginfo.zip")
+          done
+          printf '%s\n' "${expected[@]}" | sort > expected.txt
+          (cd release && ls -1 | sort) | diff expected.txt -
+      - name: Generate checksums
+        run: |
+          cd release
+          sha256sum adc_* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create draft release
+        # A draft has no tag yet. The tag is created at the target commit when the draft
+        # is published. The checks repeat what check-release decided, because a second
+        # draft for the same tag would be accepted by GitHub.
+        run: |
+          if TAG_REF=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" 2>&1); then
+            echo "Tag $TAG already exists."
+            exit 1
+          elif ! grep -q "HTTP 404" <<< "$TAG_REF"; then
+            echo "Cannot look up tag $TAG: $TAG_REF"
+            exit 1
+          fi
+          DRAFTS=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName")
+          if [ -n "$DRAFTS" ]; then
+            echo "Draft release $TAG already exists."
+            exit 1
+          fi
+          gh release create "$TAG" release/* --draft --target "$GITHUB_SHA" --title "$TAG" --notes ""
+      - name: Check draft assets
+        # Confirms the draft holds exactly what was uploaded.
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > draft.txt
+          (cd release && ls -1 | sort) | diff - draft.txt
