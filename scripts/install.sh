@@ -44,9 +44,11 @@ URL="https://github.com/api7/adc/releases/download/v${ADC_VERSION}/${FILENAME}"
 printf "Downloading ADC v${ADC_VERSION} for ${OS} ${ARCH}..."
 # printf "Download URL: %s\n" "$URL"
 
-curl -L -s ${URL} -o ${PWD}/adc.tar.gz
+curl -f -L -s ${URL} -o ${PWD}/adc.tar.gz
 if [ $? -ne 0 ]; then
-    echo "Error downloading ADC. Please check your internet connection and try again."
+    rm -f ${PWD}/adc.tar.gz
+    echo "Error downloading ${FILENAME} from ${URL}."
+    echo "Please check your internet connection. This version may also have no build for this platform."
     exit 1
 fi
 
