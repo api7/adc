@@ -52,4 +52,4 @@ jobs:
           node-version: "24"
           package-manager-cache: false
       - name: Test npm packages
-        run: node --test "npm/test/*.test.mjs"
+        run: node --test "scripts/npm/test/*.test.mjs"

@@ -26,7 +26,7 @@ pnpm 11 fails `pnpm add` with `ERR_PNPM_IGNORED_BUILDS` while the build script o
 ## Building the packages
 
 ```bash
-node npm/build-packages.mjs --version <version> --assets <directory with the archives> --out <directory> [--checksums SHA256SUMS] [--asset-version <version in the archive names>]
+node scripts/npm/build-packages.mjs --version <version> --assets <directory with the archives> --out <directory> [--checksums SHA256SUMS] [--asset-version <version in the archive names>]
 ```
 
 The script reads `adc_<asset version>_<platform>.<tar.gz|zip>` for every platform, checks the SHA-256 sums when `--checksums` is given, extracts the binary and writes one directory per package. It prints the directories, platform packages first and the main package last. It needs `tar` and `unzip`.
@@ -35,14 +35,14 @@ The version has to be semver. Release workflow runs for pull requests use `0.0.0
 
 ## Tests
 
-- `node --test "npm/test/*.test.mjs"` covers the platform table, libc detection, the build script and the launcher with `install.js` against fake binaries. The `npm` job in `unit.yaml` runs it.
+- `node --test "scripts/npm/test/*.test.mjs"` covers the platform table, libc detection, the build script and the launcher with `install.js` against fake binaries. The `npm` job in `unit.yaml` runs it.
 - `smoke-test.sh` installs the packed packages into clean projects with npm, npm with `--ignore-scripts` and pnpm 10, and runs `adc --version`. The `npm-packages` job in `release.yaml` runs it with the real archives on glibc and in an Alpine container for musl, so a broken package blocks the draft release.
 
 ## Publishing
 
 `publish-npm.yaml` runs when a release is published, which is the point where a person publishes the draft from the GitHub UI. It downloads the assets of that release, verifies the release and every asset with `gh release verify` and `gh release verify-asset`, checks `SHA256SUMS`, builds the packages with the script above and publishes them. Nothing is compiled there, the packages contain exactly what the release contains.
 
-- The release has to be an immutable release, otherwise the verification fails and nothing is published. See [Immutable releases](../.github/workflows/README.md#immutable-releases).
+- The release has to be an immutable release, otherwise the verification fails and nothing is published. See [Immutable releases](../../.github/workflows/README.md#immutable-releases).
 - The platform packages are published first and the main package last. A version that is already on the registry is skipped, so a rerun after a partial failure is safe. A failed publish of the main package leaves platform packages behind, rerun the workflow.
 - Versions with a prerelease part go to the `next` dist-tag, all others to `latest`.
 - The workflow authenticates with npm trusted publishing and holds no token. The file name `publish-npm.yaml` is part of the trust configuration on npmjs.com, so renaming the file breaks publishing until the configuration is recreated.
@@ -51,7 +51,7 @@ The version has to be semver. Release workflow runs for pull requests use `0.0.0
 
 Trusted publishing can only be configured for a package that already exists, so the first version of each of the nine packages is published by hand as a placeholder.
 
-1. Generate the placeholders: `node npm/build-packages.mjs --bootstrap --out /tmp/adc-bootstrap`. It prints nine directories with a `package.json` at version `0.0.0` and no binary.
+1. Generate the placeholders: `node scripts/npm/build-packages.mjs --bootstrap --out /tmp/adc-bootstrap`. It prints nine directories with a `package.json` at version `0.0.0` and no binary.
 2. Log in as a member of the `@api7` organization on npm who may publish there: `npm login`.
 3. Publish every directory: `npm publish <directory> --access public --tag bootstrap`. Add `--otp <code>` when the account uses two-factor authentication. The `bootstrap` tag keeps the placeholder away from `latest`.
 4. On the day the first real release is published, open each of the nine packages on npmjs.com, Settings, Trusted publishing, choose GitHub Actions and fill in: organization `api7`, repository `adc`, workflow file name `publish-npm.yaml`, no environment. In Allowed actions select `npm publish`, because the workflow publishes directly.

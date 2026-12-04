@@ -416,15 +416,15 @@ jobs:
             pr-*) NPM_VERSION="0.0.0-pr.${NPM_VERSION#pr-}" ;;
           esac
           echo "NPM_VERSION=$NPM_VERSION" >> "$GITHUB_ENV"
-          node npm/build-packages.mjs --version "$NPM_VERSION" --asset-version "$RELEASE_VERSION" --assets release --out npm-out > npm-dirs.txt
+          node scripts/npm/build-packages.mjs --version "$NPM_VERSION" --asset-version "$RELEASE_VERSION" --assets release --out npm-out > npm-dirs.txt
           mkdir npm-tgz
           for dir in $(cat npm-dirs.txt); do
             (cd "$dir" && npm pack --pack-destination "$GITHUB_WORKSPACE/npm-tgz")
           done
       - name: Smoke test on glibc
-        run: sh npm/smoke-test.sh npm-tgz "$NPM_VERSION" linux-x64
+        run: sh scripts/npm/smoke-test.sh npm-tgz "$NPM_VERSION" linux-x64
       - name: Smoke test on musl
-        run: docker run --rm -v "$PWD:/work:ro" -w /work node:24-alpine sh npm/smoke-test.sh npm-tgz "$NPM_VERSION" linux-x64-musl
+        run: docker run --rm -v "$PWD:/work:ro" -w /work node:24-alpine sh scripts/npm/smoke-test.sh npm-tgz "$NPM_VERSION" linux-x64-musl
 
   # The workflow only prepares a draft release. A person reviews the draft and publishes
   # it from the GitHub UI. A published immutable release cannot be changed, so every

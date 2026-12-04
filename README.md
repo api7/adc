@@ -34,7 +34,7 @@ You can also download the appropriate binary from the [releases page](https://gi
 
 Pre-built binaries for `amd64` and `arm64` on Linux, Windows, and macOS are available now.
 
-The Docker images are published as `api7/adc:<version>`, also to `ghcr.io/api7/adc`. The default Linux binaries require glibc 2.28 or newer. Alpine and other musl systems use the static `adc_<version>_linux_musl_<arch>.tar.gz` archives, which the install script selects automatically there. See [Workflows](.github/workflows/README.md) for the release details, [npm](npm/README.md) for the npm packages, including the [musl build](.github/workflows/README.md#linux-musl-static-binary), and [scripts](scripts/README.md) for the install script.
+The Docker images are published as `api7/adc:<version>`, also to `ghcr.io/api7/adc`. The default Linux binaries require glibc 2.28 or newer. Alpine and other musl systems use the static `adc_<version>_linux_musl_<arch>.tar.gz` archives, which the install script selects automatically there. See [Workflows](.github/workflows/README.md) for the release details, including the [musl build](.github/workflows/README.md#linux-musl-static-binary), [scripts](scripts/README.md) for the install script, and [npm packages](scripts/npm/README.md) for the npm packages.
 
 ## Configure ADC
 

@@ -11,6 +11,7 @@ import { parseArgs } from 'node:util';
 
 const require = createRequire(import.meta.url);
 const root = path.dirname(fileURLToPath(import.meta.url));
+const LICENSE = path.join(root, '..', '..', 'LICENSE');
 const { NAME, PLATFORMS } = require('./adc/lib/platform.js');
 
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -66,7 +67,7 @@ function writePlatformPackage(out, platform, version, binary) {
     path.join(dir, 'README.md'),
     `# ${platform.name}\n\nThe ${platform.key} binary of [${NAME}](https://www.npmjs.com/package/${NAME}). Install ${NAME} instead of this package.\n`,
   );
-  fs.copyFileSync(path.join(root, '..', 'LICENSE'), path.join(dir, 'LICENSE'));
+  fs.copyFileSync(LICENSE, path.join(dir, 'LICENSE'));
   if (binary) {
     fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
     const target = path.join(dir, 'bin', platform.binary);
@@ -86,7 +87,7 @@ function writeMainPackage(out, version) {
   fs.copyFileSync(path.join(source, 'install.js'), path.join(dir, 'install.js'));
   fs.copyFileSync(path.join(source, 'lib', 'platform.js'), path.join(dir, 'lib', 'platform.js'));
   fs.copyFileSync(path.join(source, 'README.md'), path.join(dir, 'README.md'));
-  fs.copyFileSync(path.join(root, '..', 'LICENSE'), path.join(dir, 'LICENSE'));
+  fs.copyFileSync(LICENSE, path.join(dir, 'LICENSE'));
   const manifest = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
   manifest.version = version;
   manifest.optionalDependencies = Object.fromEntries(PLATFORMS.map((p) => [p.name, version]));
@@ -110,7 +111,7 @@ function bootstrap(out) {
     publishConfig: { access: 'public' },
   });
   fs.writeFileSync(path.join(main, 'README.md'), `# ${NAME}\n\nPlaceholder, the first real release replaces it.\n`);
-  fs.copyFileSync(path.join(root, '..', 'LICENSE'), path.join(main, 'LICENSE'));
+  fs.copyFileSync(LICENSE, path.join(main, 'LICENSE'));
   return [...dirs, main];
 }
 

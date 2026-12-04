@@ -35,7 +35,7 @@ Only the release related workflows are described here.
 
 - `npm-packages` in `release.yaml` builds the npm packages from the archives of the run and installs them with npm and pnpm on glibc and in an Alpine container. `draft-release` waits for it. It runs for pull requests with the `test/build` label too, with the version `0.0.0-pr.<number>`.
 - `publish-npm.yaml` runs when a release is published, verifies it and publishes the packages. It is not part of `release.yaml`, because the release is published by a person after the workflow ends.
-- The file name `publish-npm.yaml` is part of the trusted publisher configuration on npmjs.com. Do not rename it without recreating that configuration. The packages, the first publish by hand and the trust configuration are described in [npm](../../npm/README.md).
+- The file name `publish-npm.yaml` is part of the trusted publisher configuration on npmjs.com. Do not rename it without recreating that configuration. The packages, the first publish by hand and the trust configuration are described in [npm](../../scripts/npm/README.md).
 
 ## Cutting a release
 

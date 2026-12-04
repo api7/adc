@@ -47,7 +47,7 @@ jobs:
           echo "Release $TAG is not verified as immutable. Check that Immutable releases is enabled in the repository settings."
           exit 1
       - name: Build packages
-        run: node npm/build-packages.mjs --version "${TAG#v}" --assets release --checksums release/SHA256SUMS --out npm-out > npm-dirs.txt
+        run: node scripts/npm/build-packages.mjs --version "${TAG#v}" --assets release --checksums release/SHA256SUMS --out npm-out > npm-dirs.txt
       - name: Publish packages
         # The list has the platform packages first and the main package last, so the main
         # package never points to a version that is missing. Versions that are already
