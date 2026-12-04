@@ -39,11 +39,12 @@ EOF
 chmod +x "$work/shim/curl" "$work/shim/uname"
 
 base="https://github.com/api7/adc/releases/download/v0.32.0"
-musl_pkg="apt-get update -qq >/dev/null && apt-get install -y -qq musl >/dev/null 2>&1;"
-gcompat="apk add -q gcompat >/dev/null 2>&1;"
+musl_pkg="apt-get update -qq >/dev/null; apt-get install -y -qq musl >/dev/null;"
+gcompat="apk add -q gcompat >/dev/null;"
 failures=0
 
 # run_case <name> <image> <uname -m> <uname -s> <expected archive> <expected exit> <setup> <curl failure mode>
+# The setup commands run first and must all succeed, otherwise a case could pass on the wrong system.
 # The expected archive is the last one requested. The script starts with a stale adc.tar.gz in its working
 # directory. Failing cases run in a directory whose name has a space, to check that the cleanup quotes the path.
 run_case() {
@@ -52,7 +53,10 @@ run_case() {
   [ "$status" != 0 ] && dir="/work dir"
   out=$(docker run --rm -e FAKE_UNAME_M="$machine" -e FAKE_UNAME_S="$system" -e FAKE_CURL_FAIL="$fail" \
     -v "$work/shim:/shim:ro" -v "$here:/scripts:ro" "$image" sh -c "
+      set -e
       $setup
+      echo SETUP_OK
+      set +e
       mkdir -p /out '$dir' && cd '$dir' && : > adc.tar.gz
       PATH=/shim:\$PATH ADC_VERSION=0.32.0 ADC_DIR=/out sh /scripts/install.sh > /tmp/install.log 2>&1
       echo \"EXIT=\$?\"
@@ -62,6 +66,7 @@ run_case() {
       cat /tmp/install.log
     " 2>&1)
   local problems=""
+  grep -qx SETUP_OK <<< "$out" || problems+=" setup failed;"
   grep -qx "EXIT=$status" <<< "$out" || problems+=" exit status is not $status;"
   grep -qx "REQUESTED=$base/$expected" <<< "$out" || problems+=" last request is not $expected;"
   if [ "$status" = 0 ]; then
