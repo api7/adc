@@ -340,19 +340,26 @@ async fn write_backend_status(client: &Client, key: &GroupKey, status: &ADCBacke
     Ok(())
 }
 
-async fn shutdown_signal() {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
-    let terminated = async {
-        match term.as_mut() {
-            Some(signal) => {
-                signal.recv().await;
-            }
-            None => std::future::pending::<()>().await,
+/// Resolves on SIGTERM. Windows has no SIGTERM, so only Ctrl+C stops the controller there.
+#[cfg(unix)]
+async fn terminated() {
+    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        Ok(mut signal) => {
+            signal.recv().await;
         }
-    };
+        Err(_) => std::future::pending::<()>().await,
+    }
+}
+
+#[cfg(not(unix))]
+async fn terminated() {
+    std::future::pending::<()>().await
+}
+
+async fn shutdown_signal() {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {},
-        _ = terminated => {},
+        _ = terminated() => {},
     }
 }
 
