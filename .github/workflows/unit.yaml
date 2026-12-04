@@ -27,3 +27,14 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run unit tests
         run: cargo test --workspace
+
+  install-script:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test install script
+        run: bash scripts/test-install.sh
