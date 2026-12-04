@@ -4,7 +4,7 @@ Only the release related workflows are described here.
 
 ## Release artifacts
 
-`release.yaml` is started by hand with `workflow_dispatch` from `main`, see [Cutting a release](#cutting-a-release). The build jobs upload their archives as workflow artifacts, and the `draft-release` job turns them into a draft GitHub release. See [Immutable releases](#immutable-releases).
+`release.yaml` runs on every push to `main` and decides by itself whether the version needs a release, see [Cutting a release](#cutting-a-release). The build jobs upload their archives as workflow artifacts, and the `draft-release` job turns them into a draft GitHub release. See [Immutable releases](#immutable-releases).
 
 | Implementation | Archive name | Binary inside |
 |---|---|---|
@@ -12,8 +12,8 @@ Only the release related workflows are described here.
 | Rust debug info | `adc_<version>_<os>_<arch>_debuginfo.{tar.gz,zip}` | `adc.debug` (Linux), `adc.dSYM` (macOS), `adc.pdb` (Windows) |
 
 - `<os>` is `linux`, `darwin` or `windows`, `<arch>` is `amd64` or `arm64`.
-- The version comes from `version` under `[workspace.package]` in `Cargo.toml`, so bump that first. The release tag is `v<version>`.
-- Pull requests with the `test/build` label build the same archives and upload them as workflow artifacts. They never create a release.
+- The `check-release` job is the only place that decides the version. It runs `cargo metadata` and reads the version of `adc-cli`, which inherits it from `[workspace.package]` in `Cargo.toml`, so bump that first. Every other job takes it from the job's `version` output. The release tag is `v<version>`. The job runs on `ubuntu-latest` because it needs `cargo`, which `ubuntu-slim` does not have.
+- Pull requests with the `test/build` label build the same archives and upload them as workflow artifacts. They never create a release, `draft-release` only runs for pushes.
 
 ### Linux glibc floor
 
@@ -25,11 +25,15 @@ Only the release related workflows are described here.
 ## Cutting a release
 
 1. Merge the change that bumps `version` under `[workspace.package]` in `Cargo.toml` to `main`.
-2. Run the `Release` workflow from `main` (Actions, Release, Run workflow). Runs from any other ref fail in the `reject-ref` job and build nothing.
-3. When it finishes, open the draft release `v<version>`, check the assets and the target commit, and publish it from the GitHub UI. Publishing creates the tag at the target commit. No tag is pushed by hand, and the workflow does not run again on the new tag.
+2. The workflow runs for that push. The `check-release` job looks for the tag `v<version>` and for a draft release of the same name. When neither exists, the build jobs and `draft-release` run. Otherwise only `check-release` runs, which takes seconds.
+3. When it finishes, open the draft release `v<version>`, check the assets and the target commit, and publish it from the GitHub UI. Publishing creates the tag at the target commit. No tag is pushed by hand, and the workflow does not run again on the new tag because it only listens to `main`.
 4. Run `gh release verify <tag>` to check the result.
 
-The workflow fails when the tag `v<version>` already exists, so a version can only be released once. Running it again before publishing reuses the draft, moves its target to the new commit and replaces its assets.
+- The draft is pinned to the commit that first triggered it. Commits merged to `main` while the draft waits do not change it, because the draft already exists. To release a later commit instead, delete the draft and re-run the `Release` run of that commit from the Actions page.
+- If the build fails, fix `main` without changing the version. The next push has no draft yet, so it tries again.
+- Pushes are serialized by a concurrency group, so two quick merges cannot both decide that the same version is unreleased. GitHub keeps only one waiting run per group, so of several queued pushes only the latest is checked.
+- A version that was never released triggers a release as soon as it lands on `main`, so a mistaken version bump creates a draft. Nothing is released until someone publishes it, delete the draft to drop it.
+- `check-release` needs `contents: write` because drafts are only visible to a token with write access.
 
 ## Immutable releases
 
@@ -39,13 +43,14 @@ The repository must have Immutable releases enabled in its settings (Settings, G
 - A draft has no tag. The tag appears and is locked at the moment of publishing, at the commit the draft targets.
 - `draft-release` uploads every archive plus `SHA256SUMS`, then compares the draft's asset list with what it uploaded.
 - Everything that can fail has to run before the draft is published. A release that is published with a wrong or incomplete asset set cannot be repaired, the only way out is a new version.
-- A draft is not protected and has no tag. Publishing is the point of no return. Deleting a published immutable release does not free its tag name, so never delete a release to retry. Running the workflow again for the same version reuses the existing draft and replaces its assets, it does not delete it.
+- A draft is not protected and has no tag. Publishing is the point of no return. Deleting a published immutable release does not free its tag name, so never delete a release to retry. The workflow never deletes or changes an existing draft, and `draft-release` fails when a draft or the tag already exists.
 - The `Check release assets` step holds the exact list of expected archives and fails on both a missing and an unexpected file. When a new platform or archive is added, update that list in the same change.
 - Publishing happens outside the workflow, so nothing verifies the result automatically. After publishing, run `gh release verify <tag>` and `gh release verify-asset <tag> <file>`. Both fail when the release has no attestation, which is also what happens when the repository setting is off.
 
 ### Testing the release flow
 
-- Dispatch is limited to `main`, so a test run needs the workflow change merged first. It stops at the draft, which is safe on the real repository: delete the draft afterwards. No tag exists before publishing, so nothing is burned. Check with `git ls-remote --tags origin` that the tag was not created. Never publish a test draft.
+- Build only: add the `test/build` label to a pull request. It builds and uploads the archives as workflow artifacts and creates no release.
+- Draft creation: it runs for the first push to `main` with an unreleased version, so a real test needs the workflow merged and a version that has no tag. It stops at the draft, which is safe on the real repository: delete the draft afterwards. No tag exists before publishing, so nothing is burned. Check with `git ls-remote --tags origin` that the tag was not created. Never publish a test draft. Deleting the draft makes the next push to `main` create it again, so remove it only after the test run is done.
 - To exercise publishing and verification as well, use a throwaway repository with Immutable releases enabled. A test tag published there is burned, which does not matter there.
 
 ## Docker images

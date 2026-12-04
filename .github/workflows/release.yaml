@@ -1,24 +1,78 @@
 name: Release
 on:
-  # A maintainer runs the workflow from main. The release tag is created later, when
-  # the draft release is published from the GitHub UI.
-  workflow_dispatch:
+  # Every commit that lands on main is checked for an unreleased version. The release tag
+  # is created later, when the draft release is published from the GitHub UI.
+  push:
+    branches:
+      - main
+  # Pull requests only build and test the archives. They never create a release.
   pull_request:
     branches:
       - main
     types: [opened, synchronize, reopened, labeled]
+# Two pushes to main must not both decide that the same version is unreleased.
+concurrency:
+  group: release-${{ github.event_name == 'push' && 'main' || github.ref }}
+  cancel-in-progress: false
 jobs:
-  reject-ref:
-    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+  # Decides whether this run builds, and with which version. cargo metadata resolves the
+  # version of the released package. A pull request builds when it carries the test/build
+  # label. On main, a release is needed when the version has neither a tag nor a draft yet.
+  # A draft is only visible to a token with write access, which only the check step gets.
+  check-release:
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      needed: ${{ steps.check.outputs.needed }}
     steps:
-      - run: |
-          echo "Releases can only be prepared from main, this run uses ${{ github.ref }}."
-          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "version=pr-${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+          else
+            VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "adc-cli") | .version')
+            if [ -z "$VERSION" ]; then
+              echo "Cannot read the adc-cli version from cargo metadata"
+              exit 1
+            fi
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ steps.version.outputs.version }}
+          HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'test/build') }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "needed=$HAS_LABEL" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then
+            echo "Tag $TAG exists, nothing to release."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName")" ]; then
+            echo "Draft release $TAG exists, waiting for it to be published."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Version $TAG has no tag and no draft, preparing the release."
+          echo "needed=true" >> "$GITHUB_OUTPUT"
 
   adc-linux:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || contains(github.event.pull_request.labels.*.name, 'test/build')
+    if: needs.check-release.outputs.needed == 'true'
+    needs: check-release
+    env:
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -40,19 +94,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup release flow
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            echo "RELEASE_VERSION=pr-${{ github.event.pull_request.number }}" >> $GITHUB_ENV
-          else
-            VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-            if [ -z "$VERSION" ]; then
-              echo "Cannot read the workspace version from Cargo.toml"
-              exit 1
-            fi
-            echo "RELEASE_VERSION=$VERSION" >> $GITHUB_ENV
-          fi
-
       - name: Setup Rust toolchain
         run: |
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
@@ -122,7 +163,10 @@ jobs:
           docker run --rm -v "$PWD/bin:/opt/adc:ro" ${{ matrix.image }} sh -c '/opt/adc/adc --version && /opt/adc/adc --help > /dev/null'
 
   adc-windows:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || contains(github.event.pull_request.labels.*.name, 'test/build')
+    if: needs.check-release.outputs.needed == 'true'
+    needs: check-release
+    env:
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -138,20 +182,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup release flow
-        shell: bash
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            echo "RELEASE_VERSION=pr-${{ github.event.pull_request.number }}" >> $GITHUB_ENV
-          else
-            VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-            if [ -z "$VERSION" ]; then
-              echo "Cannot read the workspace version from Cargo.toml"
-              exit 1
-            fi
-            echo "RELEASE_VERSION=$VERSION" >> $GITHUB_ENV
-          fi
-
       - name: Setup Rust toolchain
         shell: bash
         run: |
@@ -181,7 +211,10 @@ jobs:
           if-no-files-found: error
 
   adc-macos:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || contains(github.event.pull_request.labels.*.name, 'test/build')
+    if: needs.check-release.outputs.needed == 'true'
+    needs: check-release
+    env:
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -197,19 +230,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup release flow
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            echo "RELEASE_VERSION=pr-${{ github.event.pull_request.number }}" >> $GITHUB_ENV
-          else
-            VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-            if [ -z "$VERSION" ]; then
-              echo "Cannot read the workspace version from Cargo.toml"
-              exit 1
-            fi
-            echo "RELEASE_VERSION=$VERSION" >> $GITHUB_ENV
-          fi
-
       - name: Setup Rust toolchain
         run: |
           rustup update stable
@@ -245,27 +265,17 @@ jobs:
   # it from the GitHub UI. A published immutable release cannot be changed, so every
   # check that can fail has to run here, before anyone publishes.
   draft-release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [adc-linux, adc-linux-smoke, adc-windows, adc-macos]
+    if: github.event_name == 'push'
+    needs: [check-release, adc-linux, adc-linux-smoke, adc-windows, adc-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
+      TAG: v${{ needs.check-release.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Resolve release tag
-        run: |
-          VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          if [ -z "$VERSION" ]; then
-            echo "Cannot read the workspace version from Cargo.toml"
-            exit 1
-          fi
-          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "TAG=v$VERSION" >> "$GITHUB_ENV"
       - name: Download adc artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -290,24 +300,22 @@ jobs:
           cd release
           sha256sum adc_* > SHA256SUMS
           cat SHA256SUMS
-      - name: Create or update draft release
+      - name: Create draft release
         # A draft has no tag yet. The tag is created at the target commit when the draft
-        # is published. An existing draft is reused and never deleted, because deleting
-        # a release under Immutable releases can retire its tag name for good.
+        # is published. The checks repeat what check-release decided, because a second
+        # draft for the same tag would be accepted by GitHub.
         run: |
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then
-            echo "Tag $TAG already exists. Bump the version in Cargo.toml first."
+            echo "Tag $TAG already exists."
             exit 1
           fi
-          DRAFT=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName")
-          if [ -n "$DRAFT" ]; then
-            gh release edit "$TAG" --target "$GITHUB_SHA"
-            gh release upload "$TAG" release/* --clobber
-          else
-            gh release create "$TAG" release/* --draft --target "$GITHUB_SHA" --title "$TAG" --notes ""
+          if [ -n "$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName")" ]; then
+            echo "Draft release $TAG already exists."
+            exit 1
           fi
+          gh release create "$TAG" release/* --draft --target "$GITHUB_SHA" --title "$TAG" --notes ""
       - name: Check draft assets
-        # Catches leftovers from an earlier run of the same draft.
+        # Confirms the draft holds exactly what was uploaded.
         run: |
           gh release view "$TAG" --json assets --jq '.assets[].name' | sort > draft.txt
           (cd release && ls -1 | sort) | diff - draft.txt
