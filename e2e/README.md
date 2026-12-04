@@ -4,7 +4,7 @@ Docker Compose stacks and fixtures that the `#[ignore]`d end to end tests of the
 
 | Directory | Used by | Notes |
 |---|---|---|
-| `apisix` | `adc-backend-apisix` | Three APISIX instances (plain HTTP, mTLS, no stream proxy) on one etcd. `docker-compose.ci.yaml` is layered on top in CI so the admin ports are published on random host ports. |
+| `apisix` | `adc-backend-apisix`, `adc-cli` (`e2e_cli_apisix`) | Three APISIX instances (plain HTTP, mTLS, no stream proxy) on one etcd. `docker-compose.ci.yaml` is layered on top in CI so the admin ports are published on random host ports. |
 | `apisix-standalone` | `adc-backend-apisix-standalone`, `adc-cli` | Three standalone APISIX instances. Every test restarts them itself, so no state survives between tests. |
 | `api7` | `adc-backend-api7` | An API7 Enterprise dashboard and its database. `testdata/` holds the event fixtures the tests load and `certs/` the SSL fixtures. |
 

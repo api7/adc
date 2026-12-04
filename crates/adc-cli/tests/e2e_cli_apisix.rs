@@ -1,0 +1,282 @@
+//! Black-box coverage of the backend subcommands (`ping`, `dump`, `diff`,
+//! `sync`, `validate`) against a live APISIX, driven through the real `adc`
+//! binary. The backend crates cover the backends themselves. This file
+//! covers what only the command line layer does: flag and environment
+//! handling, the exit code, the printed summary, and the files it writes.
+//!
+//! Bring up the gateway with `docker compose up -d` in `e2e/apisix`, then
+//! run `cargo test -p adc-cli --test e2e_cli_apisix -- --ignored --test-threads=1`.
+//! The server comes from `BACKEND_APISIX_SERVER` (default
+//! `http://localhost:19180`) and the APISIX version from
+//! `BACKEND_APISIX_VERSION`.
+//!
+//! Every test scopes its resources with its own `--label-selector`, so it
+//! only ever reads, writes and deletes what it created.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const TOKEN: &str = "edd1c9f034335f136f87ad84b625c8f1";
+
+fn server() -> String {
+    std::env::var("BACKEND_APISIX_SERVER").unwrap_or_else(|_| "http://localhost:19180".to_string())
+}
+
+fn apisix_version() -> semver::Version {
+    match std::env::var("BACKEND_APISIX_VERSION") {
+        Ok(v) => semver::Version::parse(&v)
+            .unwrap_or_else(|e| panic!("BACKEND_APISIX_VERSION={v:?} is not a valid semver: {e}")),
+        Err(_) => semver::Version::new(999, 999, 999),
+    }
+}
+
+fn scratch_dir(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("e2e_cli_apisix_{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Runs `adc <subcommand> <args>` against the live gateway, with the server
+/// and token passed through the environment the way a deployment would.
+fn adc(dir: &Path, subcommand: &str, args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_adc"));
+    command
+        .arg(subcommand)
+        .args(args)
+        .current_dir(dir)
+        .env("ADC_SERVER", server())
+        .env("ADC_TOKEN", TOKEN);
+    command.output().expect("failed to run the adc binary")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn config(service: &str) -> String {
+    format!(
+        r#"services:
+  - name: {service}
+    upstream:
+      scheme: http
+      nodes:
+        - host: 127.0.0.1
+          port: 8080
+          weight: 100
+    routes:
+      - name: {service}-route
+        uris:
+          - /{service}
+"#
+    )
+}
+
+fn write_file(dir: &Path, name: &str, content: &str) -> String {
+    let path = dir.join(name);
+    std::fs::write(&path, content).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// Names of the services in a file written by `dump`.
+fn dumped_service_names(path: &Path) -> Vec<String> {
+    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    value
+        .get("services")
+        .and_then(|services| services.as_sequence())
+        .map(|services| {
+            services
+                .iter()
+                .filter_map(|s| s.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Removes everything carrying `label`, so a failed test does not leave
+/// state behind for the next run.
+fn cleanup(dir: &Path, label: &str) {
+    let empty = write_file(dir, "empty.yaml", "services: []\n");
+    adc(dir, "sync", &["-f", &empty, "--label-selector", label]);
+}
+
+#[test]
+#[ignore]
+fn ping_succeeds() {
+    let dir = scratch_dir("ping");
+
+    let output = adc(&dir, "ping", &[]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("Connected to the \"apisix\" backend successfully!"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+#[ignore]
+fn ping_fails_with_a_wrong_token() {
+    let dir = scratch_dir("ping_wrong_token");
+
+    let output = adc(&dir, "ping", &["--token", "not-the-admin-key"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("authentication failed"), "{}", stderr(&output));
+}
+
+#[test]
+#[ignore]
+fn sync_dump_and_diff_round_trip() {
+    let dir = scratch_dir("round_trip");
+    let label = "adc-cli-e2e=round-trip";
+    cleanup(&dir, label);
+    let file = write_file(&dir, "adc.yaml", &config("cli-e2e-round-trip"));
+
+    let sync = adc(&dir, "sync", &["-f", &file, "--label-selector", label]);
+    assert!(sync.status.success(), "{}{}", stdout(&sync), stderr(&sync));
+
+    let dump_path = dir.join("dump.yaml");
+    let dump = adc(
+        &dir,
+        "dump",
+        &["-o", dump_path.to_str().unwrap(), "--label-selector", label],
+    );
+    assert!(dump.status.success(), "{}", stderr(&dump));
+    assert!(stdout(&dump).contains("successfully"), "{}", stdout(&dump));
+    assert_eq!(dumped_service_names(&dump_path), vec!["cli-e2e-round-trip"]);
+
+    // Once synced, nothing is left to create or delete. Updates are not
+    // asserted: the gateway fills in defaults the file does not carry.
+    let diff = adc(&dir, "diff", &["-f", &file, "--label-selector", label]);
+    assert!(diff.status.success(), "{}", stderr(&diff));
+    let out = stdout(&diff);
+    assert!(out.contains("0 will be created"), "{out}");
+    assert!(out.contains("0 will be deleted"), "{out}");
+
+    cleanup(&dir, label);
+}
+
+#[test]
+#[ignore]
+fn diff_reports_pending_changes_without_applying_them() {
+    let dir = scratch_dir("diff_pending");
+    let label = "adc-cli-e2e=diff-pending";
+    cleanup(&dir, label);
+    let file = write_file(&dir, "adc.yaml", &config("cli-e2e-diff-pending"));
+
+    let diff = adc(&dir, "diff", &["-f", &file, "--label-selector", label]);
+
+    assert!(diff.status.success(), "{}", stderr(&diff));
+    let out = stdout(&diff);
+    assert!(out.contains("create service: \"cli-e2e-diff-pending\""), "{out}");
+    assert!(out.contains("2 will be created"), "{out}");
+    assert!(dir.join("diff.yaml").is_file(), "diff should write its detail file");
+
+    let dump_path = dir.join("dump.yaml");
+    adc(&dir, "dump", &["-o", dump_path.to_str().unwrap(), "--label-selector", label]);
+    assert!(dumped_service_names(&dump_path).is_empty(), "diff must not change the gateway");
+}
+
+#[test]
+#[ignore]
+fn sync_deletes_resources_that_left_the_file() {
+    let dir = scratch_dir("sync_delete");
+    let label = "adc-cli-e2e=sync-delete";
+    cleanup(&dir, label);
+    let file = write_file(&dir, "adc.yaml", &config("cli-e2e-sync-delete"));
+    assert!(adc(&dir, "sync", &["-f", &file, "--label-selector", label]).status.success());
+
+    let empty = write_file(&dir, "empty.yaml", "services: []\n");
+    let sync = adc(&dir, "sync", &["-f", &empty, "--label-selector", label]);
+    assert!(sync.status.success(), "{}{}", stdout(&sync), stderr(&sync));
+
+    let dump_path = dir.join("dump.yaml");
+    adc(&dir, "dump", &["-o", dump_path.to_str().unwrap(), "--label-selector", label]);
+    assert!(dumped_service_names(&dump_path).is_empty());
+}
+
+#[test]
+#[ignore]
+fn sync_leaves_resources_outside_the_label_selector_alone() {
+    let dir = scratch_dir("sync_scope");
+    let mine = "adc-cli-e2e=scope-mine";
+    let other = "adc-cli-e2e=scope-other";
+    cleanup(&dir, mine);
+    cleanup(&dir, other);
+    let other_file = write_file(&dir, "other.yaml", &config("cli-e2e-scope-other"));
+    assert!(adc(&dir, "sync", &["-f", &other_file, "--label-selector", other]).status.success());
+
+    let mine_file = write_file(&dir, "mine.yaml", &config("cli-e2e-scope-mine"));
+    assert!(adc(&dir, "sync", &["-f", &mine_file, "--label-selector", mine]).status.success());
+
+    let dump_path = dir.join("dump.yaml");
+    adc(&dir, "dump", &["-o", dump_path.to_str().unwrap(), "--label-selector", other]);
+    assert_eq!(dumped_service_names(&dump_path), vec!["cli-e2e-scope-other"]);
+
+    cleanup(&dir, mine);
+    cleanup(&dir, other);
+}
+
+#[test]
+#[ignore]
+fn dump_with_id_keeps_the_resource_ids() {
+    let dir = scratch_dir("dump_ids");
+    let label = "adc-cli-e2e=dump-ids";
+    cleanup(&dir, label);
+    let file = write_file(&dir, "adc.yaml", &config("cli-e2e-dump-ids"));
+    assert!(adc(&dir, "sync", &["-f", &file, "--label-selector", label]).status.success());
+
+    let plain = dir.join("plain.yaml");
+    let with_id = dir.join("with-id.yaml");
+    adc(&dir, "dump", &["-o", plain.to_str().unwrap(), "--label-selector", label]);
+    adc(&dir, "dump", &["-o", with_id.to_str().unwrap(), "--with-id", "--label-selector", label]);
+
+    let plain = std::fs::read_to_string(plain).unwrap();
+    let with_id = std::fs::read_to_string(with_id).unwrap();
+    assert!(!plain.contains("\nid:") && !plain.contains("  id:"), "{plain}");
+    assert!(with_id.contains("id:"), "{with_id}");
+
+    cleanup(&dir, label);
+}
+
+#[test]
+#[ignore]
+fn validate_accepts_a_valid_configuration() {
+    if apisix_version() < semver::Version::new(3, 17, 0) {
+        eprintln!("skipping: validate requires apisix >= 3.17.0");
+        return;
+    }
+    let dir = scratch_dir("validate_ok");
+    let file = write_file(&dir, "adc.yaml", &config("cli-e2e-validate-ok"));
+
+    let output = adc(&dir, "validate", &["-f", &file]);
+
+    assert!(output.status.success(), "{}{}", stdout(&output), stderr(&output));
+    assert!(stdout(&output).contains("Configuration is valid."), "{}", stdout(&output));
+}
+
+#[test]
+#[ignore]
+fn validate_rejects_a_plugin_with_an_invalid_configuration() {
+    if apisix_version() < semver::Version::new(3, 17, 0) {
+        eprintln!("skipping: validate requires apisix >= 3.17.0");
+        return;
+    }
+    let dir = scratch_dir("validate_bad");
+    let bad = config("cli-e2e-validate-bad").replace(
+        "    routes:\n",
+        "    routes:\n      - name: bad-plugin\n        uris:\n          - /bad\n        plugins:\n          limit-count:\n            count: not-a-number\n",
+    );
+    let file = write_file(&dir, "adc.yaml", &bad);
+
+    let output = adc(&dir, "validate", &["-f", &file]);
+
+    assert_eq!(output.status.code(), Some(1), "{}{}", stdout(&output), stderr(&output));
+    assert!(stderr(&output).contains("configuration validation failed"), "{}", stderr(&output));
+}

@@ -68,6 +68,7 @@ jobs:
           rustup update stable
           rustup default stable
           cargo test -p adc-backend-apisix -- --ignored --test-threads=1
+          cargo test -p adc-cli --test e2e_cli_apisix -- --ignored --test-threads=1
   apisix-standalone:
     runs-on: ubuntu-latest
     if: contains(github.event.pull_request.labels.*.name, 'test/apisix-standalone') || github.event_name == 'push'
