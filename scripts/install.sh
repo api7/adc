@@ -45,7 +45,17 @@ printf "Downloading ADC v${ADC_VERSION} for ${OS} ${ARCH}..."
 # printf "Download URL: %s\n" "$URL"
 
 curl -f -L -s ${URL} -o ${PWD}/adc.tar.gz
-if [ $? -ne 0 ]; then
+STATUS=$?
+# A glibc host can also have a musl loader installed. When this version has no musl build, use the glibc build there.
+if [ ${STATUS} -ne 0 ] && [ "x${OS}" = "xlinux_musl" ] && { ls /lib/ld-linux-*.so.* || ls /lib64/ld-linux-*.so.*; } >/dev/null 2>&1; then
+    OS="linux"
+    FILENAME="adc_${ADC_VERSION}_${OS}_${ARCH}.tar.gz"
+    URL="https://github.com/api7/adc/releases/download/v${ADC_VERSION}/${FILENAME}"
+    printf "\nNo musl build found, trying ${FILENAME}..."
+    curl -f -L -s ${URL} -o ${PWD}/adc.tar.gz
+    STATUS=$?
+fi
+if [ ${STATUS} -ne 0 ]; then
     rm -f ${PWD}/adc.tar.gz
     echo "Error downloading ${FILENAME} from ${URL}."
     echo "Please check your internet connection. This version may also have no build for this platform."
