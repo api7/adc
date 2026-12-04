@@ -1,0 +1,28 @@
+{
+  "name": "@api7/adc",
+  "version": "0.0.0",
+  "description": "API Declarative CLI (ADC) for API7 Enterprise and Apache APISIX",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/api7/adc.git"
+  },
+  "homepage": "https://github.com/api7/adc#readme",
+  "bin": {
+    "adc": "bin/adc"
+  },
+  "scripts": {
+    "postinstall": "node install.js"
+  },
+  "files": [
+    "bin/adc",
+    "install.js",
+    "lib"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
