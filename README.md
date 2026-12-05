@@ -30,6 +30,15 @@ Or, with npm or pnpm, which download the native binary of your platform, includi
 npm install --global @api7/adc
 ```
 
+To run ADC without installing it, use `npx` or `pnpm dlx`. The first run downloads the native binary of your platform, later runs reuse the cache:
+
+```bash
+npx @api7/adc --version
+npx @api7/adc diff -f adc.yaml
+```
+
+Pin a version with `npx @api7/adc@<version> ...` so that CI runs are reproducible. With pnpm, use `pnpm dlx @api7/adc ...` instead.
+
 You can also download the appropriate binary from the [releases page](https://github.com/api7/adc/releases):
 
 Pre-built binaries for `amd64` and `arm64` on Linux, Windows, and macOS are available now.
