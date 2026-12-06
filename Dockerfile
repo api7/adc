@@ -1,11 +1,13 @@
 FROM rust:1-trixie AS builder
 
+RUN cargo install cargo-auditable --locked
+
 WORKDIR /build
 
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
-RUN cargo build --release --locked -p adc-cli
+RUN cargo auditable build --release --locked -p adc-cli
 
 FROM gcr.io/distroless/cc-debian13:nonroot
 
