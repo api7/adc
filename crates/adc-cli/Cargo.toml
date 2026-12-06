@@ -38,7 +38,6 @@ dashmap = { workspace = true }
 axum = { workspace = true }
 axum-server = { version = "0.9", features = ["tls-rustls"] }
 rustls = { workspace = true }
-rustls-pemfile = "2"
 reqwest = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
 lru = "0.19"

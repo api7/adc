@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -228,8 +230,8 @@ pub fn validate_tls_material(opts: &Opts) -> Vec<ValidationIssue> {
 /// markers would otherwise pass and only fail later, deep inside backend
 /// construction.
 fn is_valid_pem_certificate(value: &str) -> bool {
-    let mut reader = std::io::BufReader::new(value.as_bytes());
-    let Ok(certs) = rustls_pemfile::certs(&mut reader).collect::<Result<Vec<_>, _>>() else {
+    let Ok(certs) = CertificateDer::pem_slice_iter(value.as_bytes()).collect::<Result<Vec<_>, _>>()
+    else {
         return false;
     };
     if certs.is_empty() {
@@ -242,8 +244,7 @@ fn is_valid_pem_certificate(value: &str) -> bool {
 /// Goes through the installed `CryptoProvider`, not a specific backend
 /// module, so this stays agnostic to which one `server::run` installs.
 fn is_valid_pem_private_key(value: &str) -> bool {
-    let mut reader = std::io::BufReader::new(value.as_bytes());
-    let Ok(Some(key)) = rustls_pemfile::private_key(&mut reader) else {
+    let Ok(key) = PrivateKeyDer::from_pem_slice(value.as_bytes()) else {
         return false;
     };
     let Some(provider) = rustls::crypto::CryptoProvider::get_default() else {
