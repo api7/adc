@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn a_full_spec_deserializes_from_the_documented_yaml() {
-        let spec: ADCBackendSpec = serde_yaml_ng::from_str(
+        let spec: ADCBackendSpec = serde_saphyr::from_str(
             "type: apisix\nservers: [http://a:9180]\ntoken:\n  secretKeyRef: {name: t, key: token}\ntls:\n  ca: {value: pem}\n  skipVerify: true\ntimeout: 5s\nrequestConcurrency: 4\n",
         )
         .unwrap();
@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     fn a_spec_with_a_backend_ref_deserializes() {
-        let spec: ADCConfigSpec = serde_yaml_ng::from_str("config: x\nbackendRef:\n  name: prod\n").unwrap();
+        let spec: ADCConfigSpec = serde_saphyr::from_str("config: x\nbackendRef:\n  name: prod\n").unwrap();
         assert_eq!(spec.backend_ref.unwrap().name, "prod");
     }
 }

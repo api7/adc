@@ -11,7 +11,9 @@ pub enum CliError {
     #[error("{0}")]
     Json(#[from] serde_json::Error),
     #[error("{0}")]
-    Yaml(#[from] serde_yaml_ng::Error),
+    Yaml(#[from] serde_saphyr::Error),
+    #[error("{0}")]
+    YamlSerialize(#[from] serde_saphyr::SerializeError),
     #[error("{0}")]
     GlobPattern(#[from] glob::PatternError),
 

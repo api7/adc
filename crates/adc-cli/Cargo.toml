@@ -21,7 +21,7 @@ adc-controller = { path = "../adc-controller" }
 clap = { version = "4", features = ["derive", "env"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_yaml_ng = { workspace = true }
+serde-saphyr = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "fs", "net", "signal", "sync", "process", "time"] }
 glob = "0.3"

@@ -11,7 +11,7 @@ fn controller_crd_prints_both_crds() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let text = String::from_utf8(output.stdout).unwrap();
     let crds: Vec<serde_json::Value> =
-        text.split("\n---\n").map(|doc| serde_yaml_ng::from_str(doc).unwrap()).collect();
+        text.split("\n---\n").map(|doc| serde_saphyr::from_str(doc).unwrap()).collect();
     assert_eq!(crds.len(), 2);
     assert_eq!(crds[0]["spec"]["names"]["kind"], "ADCConfig");
     assert_eq!(crds[1]["spec"]["names"]["kind"], "ADCBackend");
@@ -55,12 +55,12 @@ fn install_manifest_carries_the_current_crds() {
     let printed: Vec<serde_json::Value> = String::from_utf8(printed.stdout)
         .unwrap()
         .split("\n---\n")
-        .map(|doc| serde_yaml_ng::from_str(doc).unwrap())
+        .map(|doc| serde_saphyr::from_str(doc).unwrap())
         .collect();
     let manifest = include_str!("../../adc-controller/install.yaml");
     let installed: Vec<serde_json::Value> = manifest
         .split("\n---\n")
-        .filter_map(|doc| serde_yaml_ng::from_str::<serde_json::Value>(doc).ok())
+        .filter_map(|doc| serde_saphyr::from_str::<serde_json::Value>(doc).ok())
         .filter(|doc| doc["kind"] == "CustomResourceDefinition")
         .collect();
     assert_eq!(installed, printed, "regenerate the CRDs in crates/adc-controller/install.yaml");

@@ -113,7 +113,7 @@ async fn cmd_dump(args: DumpArgs) -> Result<(), CliError> {
         config::strip_ids(&mut value);
     }
     config::sort_keys_recursively(&mut value);
-    tokio::fs::write(&args.output, serde_yaml_ng::to_string(&value)?).await?;
+    tokio::fs::write(&args.output, serde_saphyr::to_string(&value)?).await?;
     println!(
         "Dump backend configuration to {} successfully!",
         args.output.display()
@@ -150,7 +150,7 @@ async fn cmd_diff(args: DiffArgs) -> Result<(), CliError> {
     .await?;
 
     print_diff_summary(&events);
-    tokio::fs::write("diff.yaml", serde_yaml_ng::to_string(&events)?).await?;
+    tokio::fs::write("diff.yaml", serde_saphyr::to_string(&events)?).await?;
     println!("Detail diff result has been written to diff.yaml");
     Ok(())
 }
@@ -254,7 +254,7 @@ async fn cmd_convert(args: ConvertArgs) -> Result<(), CliError> {
             .await?;
             let mut value = serde_json::to_value(&config)?;
             config::sort_keys_recursively(&mut value);
-            tokio::fs::write(&args.output, serde_yaml_ng::to_string(&value)?).await?;
+            tokio::fs::write(&args.output, serde_saphyr::to_string(&value)?).await?;
             println!(
                 "Converted OpenAPI file to {} successfully!",
                 args.output.display()

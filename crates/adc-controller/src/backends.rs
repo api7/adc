@@ -249,7 +249,7 @@ mod tests {
     use super::*;
 
     fn spec(yaml: &str) -> ADCBackendSpec {
-        serde_yaml_ng::from_str(yaml).unwrap()
+        serde_saphyr::from_str(yaml).unwrap()
     }
 
     const INLINE: &str = "type: apisix\nservers: [http://gw:9180]\ntoken: {value: secret}\n";

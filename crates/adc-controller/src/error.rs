@@ -5,7 +5,7 @@ pub enum ControllerError {
     Message(String),
 
     #[error("failed to render the CRD: {0}")]
-    Render(#[from] serde_yaml_ng::Error),
+    Render(#[from] serde_saphyr::SerializeError),
 }
 
 impl ControllerError {
