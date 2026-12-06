@@ -110,7 +110,7 @@ jobs:
       - name: Install cargo-auditable
         run: cargo install cargo-auditable --locked
       - name: Build adc-cli
-        run: cargo auditable build --release -p adc-cli
+        run: cargo auditable build --release --locked -p adc-cli
 
       - name: Check glibc floor
         run: |
@@ -208,7 +208,7 @@ jobs:
       - name: Install cargo-auditable
         run: cargo install cargo-auditable --locked
       - name: Build adc-cli
-        run: cargo auditable build --release -p adc-cli --target ${{ matrix.target }}
+        run: cargo auditable build --release --locked -p adc-cli --target ${{ matrix.target }}
 
       - name: Check static linking
         shell: bash
@@ -319,7 +319,7 @@ jobs:
       - name: Install cargo-auditable
         run: cargo install cargo-auditable --locked
       - name: Build adc-cli
-        run: cargo auditable build --release -p adc-cli
+        run: cargo auditable build --release --locked -p adc-cli
 
       - name: Compress adc
         shell: pwsh
@@ -367,7 +367,7 @@ jobs:
       - name: Install cargo-auditable
         run: cargo install cargo-auditable --locked
       - name: Build adc-cli
-        run: cargo auditable build --release -p adc-cli --target ${{ matrix.target }}
+        run: cargo auditable build --release --locked -p adc-cli --target ${{ matrix.target }}
 
       - name: Split debug info
         run: |
