@@ -23,6 +23,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
+use rustls::pki_types::pem::{Error as PemError, PemObject};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::Value;
 use tokio::sync::watch;
@@ -267,21 +268,18 @@ fn build_rustls_config(
 }
 
 fn load_certs(path: &Path) -> Result<Vec<CertificateDer<'static>>, CliError> {
-    let file =
-        std::fs::File::open(path).map_err(|e| CliError::msg(format!("{}: {e}", path.display())))?;
-    let mut reader = std::io::BufReader::new(file);
-    rustls_pemfile::certs(&mut reader)
-        .collect::<Result<Vec<_>, _>>()
+    CertificateDer::pem_file_iter(path)
+        .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
         .map_err(|e| CliError::msg(format!("{}: {e}", path.display())))
 }
 
 fn load_key(path: &Path) -> Result<PrivateKeyDer<'static>, CliError> {
-    let file =
-        std::fs::File::open(path).map_err(|e| CliError::msg(format!("{}: {e}", path.display())))?;
-    let mut reader = std::io::BufReader::new(file);
-    rustls_pemfile::private_key(&mut reader)
-        .map_err(|e| CliError::msg(format!("{}: {e}", path.display())))?
-        .ok_or_else(|| CliError::msg(format!("{}: no private key found", path.display())))
+    PrivateKeyDer::from_pem_file(path).map_err(|e| match e {
+        PemError::NoItemsFound => {
+            CliError::msg(format!("{}: no private key found", path.display()))
+        }
+        e => CliError::msg(format!("{}: {e}", path.display())),
+    })
 }
 
 fn tcp_addr(listen: &url::Url) -> Result<SocketAddr, CliError> {
@@ -830,5 +828,23 @@ mod tests {
     fn build_rustls_config_rejects_a_key_that_does_not_match_the_certificate() {
         let config = build_rustls_config(&tls_asset("server.cer"), &tls_asset("client.key"), None);
         assert!(config.is_err());
+    }
+
+    #[test]
+    fn load_certs_reads_every_certificate_in_a_pem_file() {
+        assert!(!load_certs(&tls_asset("server.cer")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn load_certs_error_names_the_missing_file() {
+        let path = tls_asset("missing.cer");
+        let err = load_certs(&path).unwrap_err().to_string();
+        assert!(err.contains("missing.cer"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn load_key_reports_a_file_without_a_private_key() {
+        let err = load_key(&tls_asset("server.cer")).unwrap_err().to_string();
+        assert!(err.contains("no private key found"), "unexpected error: {err}");
     }
 }

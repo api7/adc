@@ -20,6 +20,7 @@ pub mod resource;
 pub mod resources;
 pub mod utils;
 pub mod value_diff;
+pub mod yaml;
 
 pub use backend::{
     Backend, BackendError, BackendMetadata, BackendSyncOptions, BackendSyncResult,

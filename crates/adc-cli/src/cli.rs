@@ -286,7 +286,7 @@ pub struct ValidateArgs {
 }
 
 fn parse_timeout(raw: &str) -> Result<Duration, String> {
-    humantime::parse_duration(raw).map_err(|err| err.to_string())
+    adc_sdk::utils::parse_duration(raw)
 }
 
 fn existing_file(raw: &str) -> Result<PathBuf, String> {
@@ -363,4 +363,6 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["adc", "-V"]).is_err());
     }
+
+
 }

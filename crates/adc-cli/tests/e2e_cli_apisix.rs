@@ -109,10 +109,10 @@ fn write_file(dir: &Path, name: &str, content: &str) -> String {
 
 /// Names of the services in a file written by `dump`.
 fn dumped_service_names(path: &Path) -> Vec<String> {
-    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let value: serde_json::Value = adc_sdk::yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     value
         .get("services")
-        .and_then(|services| services.as_sequence())
+        .and_then(|services| services.as_array())
         .map(|services| {
             services
                 .iter()

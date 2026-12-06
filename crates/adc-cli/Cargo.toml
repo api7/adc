@@ -10,35 +10,32 @@ name = "adc"
 path = "src/main.rs"
 
 [dependencies]
-adc-sdk = { path = "../adc-sdk" }
-adc-differ = { path = "../adc-differ" }
-adc-backend-core = { path = "../adc-backend-core" }
-adc-backend-apisix = { path = "../adc-backend-apisix" }
-adc-backend-api7 = { path = "../adc-backend-api7" }
-adc-backend-apisix-standalone = { path = "../adc-backend-apisix-standalone" }
+adc-sdk = { workspace = true }
+adc-differ = { workspace = true }
+adc-backend-core = { workspace = true }
+adc-backend-apisix = { workspace = true }
+adc-backend-api7 = { workspace = true }
+adc-backend-apisix-standalone = { workspace = true }
 adc-converter-openapi = { path = "../adc-converter-openapi" }
 adc-controller = { path = "../adc-controller" }
-clap = { version = "4", features = ["derive", "env"] }
-humantime = "2"
+clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_yaml_ng = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "fs", "net", "signal", "sync", "process", "time"] }
 glob = "0.3"
 regex = { workspace = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tracing-subscriber = { workspace = true, features = ["env-filter", "json"] }
 dotenvy = "0.15"
 tracing-indicatif = "0.3"
 tracing = { workspace = true }
 indicatif = "0.18"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+jiff = { workspace = true }
 http = { workspace = true }
 dashmap = { workspace = true }
 axum = { workspace = true }
 axum-server = { version = "0.9", features = ["tls-rustls"] }
 rustls = { workspace = true }
-rustls-pemfile = "2"
 reqwest = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
 lru = "0.19"
@@ -50,5 +47,5 @@ mimalloc = "0.1"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
-libc = "0.2"
+libc = { workspace = true }
 semver = { workspace = true }

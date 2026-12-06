@@ -67,7 +67,7 @@ mod tests {
     }
 
     fn backend(namespace: &str, name: &str) -> Arc<ADCBackend> {
-        let spec = serde_yaml_ng::from_str("type: apisix\nservers: [http://gw:9180]\ntoken: {value: t}\n").unwrap();
+        let spec = adc_sdk::yaml::from_str("type: apisix\nservers: [http://gw:9180]\ntoken: {value: t}\n").unwrap();
         let mut backend = ADCBackend::new(name, spec);
         backend.metadata.namespace = Some(namespace.into());
         Arc::new(backend)

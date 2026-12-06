@@ -77,7 +77,7 @@ pub struct MergeResult {
 
 pub fn parse(spec: &ADCConfigSpec, labels: &HashMap<String, String>) -> Result<Configuration, ParseError> {
     let mut value = match (&spec.config, &spec.config_object) {
-        (Some(text), None) => serde_yaml_ng::from_str::<Value>(text).map_err(|e| ParseError::Invalid(e.to_string()))?,
+        (Some(text), None) => adc_sdk::yaml::from_str::<Value>(text).map_err(|e| ParseError::Invalid(e.to_string()))?,
         (None, Some(object)) => object.clone(),
         _ => return Err(ParseError::Exclusive),
     };
@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn parse_accepts_config_string_and_config_object_equivalently() {
         let a = parsed(&svc("s")).unwrap();
-        let object = serde_yaml_ng::from_str::<serde_json::Value>(&svc("s")).unwrap();
+        let object = adc_sdk::yaml::from_str::<serde_json::Value>(&svc("s")).unwrap();
         let b = parse(&ADCConfigSpec { config: None, config_object: Some(object), backend_ref: None }, &HashMap::new()).unwrap();
         assert_eq!(a, b);
     }

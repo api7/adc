@@ -156,7 +156,7 @@ mod tests {
     const STANDALONE: &str = "type: apisix-standalone\nservers: [http://gw:9180]\ntoken: {value: t}\n";
 
     fn backend(name: &str, generation: i64, yaml: &str) -> ADCBackend {
-        let mut backend = ADCBackend::new(name, serde_yaml_ng::from_str(yaml).unwrap());
+        let mut backend = ADCBackend::new(name, adc_sdk::yaml::from_str(yaml).unwrap());
         backend.metadata.namespace = Some("ns".into());
         backend.metadata.generation = Some(generation);
         backend

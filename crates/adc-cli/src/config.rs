@@ -87,7 +87,7 @@ async fn read_file(path: &Path) -> Result<Value, CliError> {
         serde_json::from_str(&content)
             .map_err(|e| CliError::msg(format!("{}: {e}", path.display())))
     } else {
-        serde_yaml_ng::from_str(&content)
+        adc_sdk::yaml::from_str(&content)
             .map_err(|e| CliError::msg(format!("{}: {e}", path.display())))
     }
 }
@@ -445,7 +445,7 @@ mod tests {
         let mut value = json!({"zebra": 1, "apple": {"z": 1, "a": 2}, "mango": [{"y": 1, "b": 2}]});
         sort_keys_recursively(&mut value);
 
-        let yaml = serde_yaml_ng::to_string(&value).unwrap();
+        let yaml = adc_sdk::yaml::to_string(&value).unwrap();
         assert_eq!(yaml, "apple:\n  a: 2\n  z: 1\nmango:\n- b: 2\n  y: 1\nzebra: 1\n");
 
         let json = serde_json::to_string(&value).unwrap();

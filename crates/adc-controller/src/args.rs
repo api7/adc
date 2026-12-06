@@ -83,7 +83,7 @@ pub struct RunArgs {
 }
 
 pub(crate) fn parse_timeout(raw: &str) -> Result<Duration, String> {
-    humantime::parse_duration(raw).map_err(|e| e.to_string())
+    adc_sdk::utils::parse_duration(raw)
 }
 
 fn parse_positive(raw: &str) -> Result<Duration, String> {
@@ -96,8 +96,8 @@ fn parse_positive(raw: &str) -> Result<Duration, String> {
 
 /// Both CRDs as one multi document YAML stream.
 pub fn print_crd() -> Result<String, ControllerError> {
-    let config = serde_yaml_ng::to_string(&ADCConfig::crd())?;
-    let backend = serde_yaml_ng::to_string(&ADCBackend::crd())?;
+    let config = adc_sdk::yaml::to_string(&ADCConfig::crd())?;
+    let backend = adc_sdk::yaml::to_string(&ADCBackend::crd())?;
     Ok(format!("{config}---\n{backend}"))
 }
 
@@ -142,8 +142,10 @@ mod tests {
         let text = print_crd().unwrap();
         let kinds: Vec<String> = text
             .split("\n---\n")
-            .map(|doc| serde_yaml_ng::from_str::<serde_json::Value>(doc).unwrap()["spec"]["names"]["kind"].as_str().unwrap().to_string())
+            .map(|doc| adc_sdk::yaml::from_str::<serde_json::Value>(doc).unwrap()["spec"]["names"]["kind"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(kinds, ["ADCConfig", "ADCBackend"]);
     }
+
+
 }
