@@ -14,8 +14,8 @@ rust-version.workspace = true
 test-utils = []
 
 [dependencies]
-adc-sdk = { path = "../adc-sdk" }
-adc-backend-core = { path = "../adc-backend-core" }
+adc-sdk = { workspace = true }
+adc-backend-core = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -24,8 +24,8 @@ tokio = { workspace = true, features = ["macros", "sync"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
-adc-backend-api7 = { path = ".", features = ["test-utils"] }
-adc-differ = { path = "../adc-differ" }
+adc-backend-api7 = { workspace = true, features = ["test-utils"] }
+adc-differ = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
 reqwest = { workspace = true, features = ["cookies"] }
 axum = { workspace = true }

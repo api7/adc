@@ -6,9 +6,9 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-adc-sdk = { path = "../adc-sdk" }
+adc-sdk = { workspace = true }
 reqwest = { workspace = true }
-futures = "0.3"
+futures = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 percent-encoding = "2"
 tracing = { workspace = true }
