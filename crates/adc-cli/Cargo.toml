@@ -19,7 +19,6 @@ adc-backend-apisix-standalone = { path = "../adc-backend-apisix-standalone" }
 adc-converter-openapi = { path = "../adc-converter-openapi" }
 adc-controller = { path = "../adc-controller" }
 clap = { version = "4", features = ["derive", "env"] }
-humantime = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }

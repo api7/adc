@@ -25,7 +25,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 tracing = { workspace = true }
 sha1 = { workspace = true }
-humantime = "2"
+jiff = "0.2"
 semver = { workspace = true }
 url = { workspace = true }
 async-trait = { workspace = true }
