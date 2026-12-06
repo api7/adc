@@ -41,6 +41,7 @@ reqwest = { version = "0.13", default-features = false, features = [
   "query",
 ] }
 serde-saphyr = { version = "2", default-features = false, features = ["serialize", "deserialize"] }
+jiff = "1"
 dashmap = "6"
 rstest = "0.29.0"
 proptest = "1"

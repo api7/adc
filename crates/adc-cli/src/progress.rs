@@ -142,7 +142,7 @@ pub fn print_scoped_line(scope: &str, icon: char, label: &str, message: &str) {
 /// one write instead of interleaving with concurrent events.
 pub fn format_scoped_line(scope: &str, icon: char, label: &str, message: &str) -> String {
     let is_terminal = std::io::stderr().is_terminal();
-    let now = jiff::Zoned::now().strftime("%I:%M:%S %p");
+    let now = jiff::ZonedDateTime::now().strftime("%I:%M:%S %p");
     let meta = format!("[{now}] [{scope}] \u{203a}");
     let meta = if is_terminal {
         format!("\u{1b}[90m{meta}\u{1b}[0m")
