@@ -142,7 +142,7 @@ pub fn print_scoped_line(scope: &str, icon: char, label: &str, message: &str) {
 /// one write instead of interleaving with concurrent events.
 pub fn format_scoped_line(scope: &str, icon: char, label: &str, message: &str) -> String {
     let is_terminal = std::io::stderr().is_terminal();
-    let now = chrono::Local::now().format("%I:%M:%S %p");
+    let now = jiff::Zoned::now().strftime("%I:%M:%S %p");
     let meta = format!("[{now}] [{scope}] \u{203a}");
     let meta = if is_terminal {
         format!("\u{1b}[90m{meta}\u{1b}[0m")
@@ -289,5 +289,17 @@ mod tests {
     async fn stage_passes_through_an_err_result_instead_of_swallowing_it() {
         let result: Result<i32, &str> = stage("t", async { Err("boom") }).await;
         assert_eq!(result, Err("boom"));
+    }
+
+    #[test]
+    fn scoped_line_starts_with_a_twelve_hour_clock_timestamp() {
+        let line = format_scoped_line("ADC", '>', "start", "msg");
+        let line = line.trim_start_matches("\u{1b}[90m");
+        let stamp = line.strip_prefix('[').and_then(|rest| rest.split_once(']')).unwrap().0;
+        let (clock, meridiem) = stamp.split_once(' ').unwrap();
+        assert!(matches!(meridiem, "AM" | "PM"), "unexpected stamp: {stamp}");
+        let parts: Vec<&str> = clock.split(':').collect();
+        assert_eq!(parts.len(), 3, "unexpected stamp: {stamp}");
+        assert!(parts.iter().all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_digit())));
     }
 }

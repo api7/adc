@@ -144,7 +144,7 @@ struct FailedEntry {
 }
 
 fn output(results: &[BackendSyncResult]) -> Value {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = jiff::Timestamp::now().to_string();
     let (successes, failures): (Vec<_>, Vec<_>) = results.iter().partition(|r| r.success);
 
     json!({
@@ -184,7 +184,7 @@ async fn output_for_apisix_standalone(
     events: &[Event],
     results: &[BackendSyncResult],
 ) -> (StatusCode, Value) {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = jiff::Timestamp::now().to_string();
     let (successes, failures): (Vec<_>, Vec<_>) = results.iter().partition(|r| r.success);
     let status = status_of(results.len(), successes.len(), failures.len());
 

@@ -32,7 +32,7 @@ dotenvy = "0.15"
 tracing-indicatif = "0.3"
 tracing = { workspace = true }
 indicatif = "0.18"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+jiff = "0.2"
 http = { workspace = true }
 dashmap = { workspace = true }
 axum = { workspace = true }
