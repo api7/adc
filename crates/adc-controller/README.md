@@ -128,8 +128,6 @@ Both use a fixed example admin key and keep nothing on disk. The etcd variant st
 | `--resync-interval` | | full pass even without changes, default 10m, catches drift on the gateway and picks up rotated Secrets |
 | `--log-format` | `ADC_LOG_FORMAT` | `text` or `json`, see [Logging](#logging) |
 
-Durations are written like `30s`, `10m` or `1h10m`, with units from `ns` to `w`. Months and years are rejected.
-
 Each backend is merged and pushed on its own. A failing backend does not hold up the others, and only the failed ones are forced again on a retry.
 
 ### Label selector is the deletion boundary
