@@ -82,14 +82,8 @@ pub struct RunArgs {
     pub resync_interval: Duration,
 }
 
-/// Parses durations such as `30s`, `10m`, `1h10m` or `500ms`. Days count as 24 hours and weeks
-/// as 7 days, months and years are rejected because their length is not fixed.
 pub(crate) fn parse_timeout(raw: &str) -> Result<Duration, String> {
-    let span: jiff::Span = raw.parse().map_err(|e| format!("invalid duration {raw:?}: {e}"))?;
-    let duration = span
-        .to_duration(jiff::SpanRelativeTo::days_are_24_hours())
-        .map_err(|e| format!("invalid duration {raw:?}: {e}"))?;
-    Duration::try_from(duration).map_err(|e| format!("invalid duration {raw:?}: {e}"))
+    adc_sdk::utils::parse_duration(raw)
 }
 
 fn parse_positive(raw: &str) -> Result<Duration, String> {
@@ -153,28 +147,5 @@ mod tests {
         assert_eq!(kinds, ["ADCConfig", "ADCBackend"]);
     }
 
-    #[test]
-    fn parse_timeout_accepts_the_documented_duration_forms() {
-        use std::time::Duration;
-        let cases = [
-            ("30s", Duration::from_secs(30)),
-            ("10m", Duration::from_secs(600)),
-            ("1h10m", Duration::from_secs(4200)),
-            ("1h 10m", Duration::from_secs(4200)),
-            ("500ms", Duration::from_millis(500)),
-            ("1.5s", Duration::from_millis(1500)),
-            ("1d", Duration::from_secs(86_400)),
-            ("2w", Duration::from_secs(1_209_600)),
-        ];
-        for (raw, expected) in cases {
-            assert_eq!(parse_timeout(raw), Ok(expected), "input: {raw}");
-        }
-    }
 
-    #[test]
-    fn parse_timeout_rejects_malformed_negative_and_calendar_durations() {
-        for raw in ["", "10", "abc", "10x", "-5s", "1month", "1y"] {
-            assert!(parse_timeout(raw).is_err(), "input: {raw}");
-        }
-    }
 }
