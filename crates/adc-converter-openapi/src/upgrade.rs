@@ -22,7 +22,7 @@ pub fn parse_document(content: &str) -> Result<Value, ConvertError> {
     if let Ok(value) = serde_json::from_str(content) {
         return Ok(value);
     }
-    serde_saphyr::from_str(content).map_err(|e| ConvertError(format!("failed to parse OpenAPI document: {e}")))
+    adc_sdk::yaml::from_str(content).map_err(|e| ConvertError(format!("failed to parse OpenAPI document: {e}")))
 }
 
 pub fn upgrade_swagger_2_servers(document: &mut Map<String, Value>) {

@@ -22,7 +22,7 @@ pub fn backend(kind: BackendType, server: &str) -> Box<dyn Backend> {
         BackendType::ApisixStandalone => "apisix-standalone",
     };
     let group = if kind == BackendType::Api7ee { "gatewayGroup: default\n" } else { "" };
-    let spec: ADCBackendSpec = serde_saphyr::from_str(&format!(
+    let spec: ADCBackendSpec = adc_sdk::yaml::from_str(&format!(
         "type: {backend_type}\nservers: [{server}]\n{group}token: {{value: {TOKEN}}}\n"
     ))
     .unwrap();
