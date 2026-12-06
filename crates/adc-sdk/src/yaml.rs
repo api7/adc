@@ -7,8 +7,11 @@
 //!
 //! Reading stays lenient where documents written earlier may rely on it: a
 //! repeated mapping key keeps its last value, non-finite floats such as `.inf`
-//! are accepted, and an empty or `null` scalar read into a string field yields
-//! its text. All other parser options keep the library defaults.
+//! are accepted, an empty or `null` scalar read into a string field yields its
+//! text, a number with redundant leading zeros such as `014` stays a string, and
+//! one anchor may be referenced any number of times. Parse errors carry the
+//! location but never an excerpt of the input, which may hold credentials. All
+//! other parser options keep the library defaults.
 
 use serde::{Deserialize, Serialize};
 use serde_saphyr::{DuplicateKeyPolicy, NonFiniteFloatPolicy};
@@ -22,6 +25,11 @@ fn parse_options() -> serde_saphyr::Options {
     options.duplicate_keys = DuplicateKeyPolicy::LastWins;
     options.non_finite_float_policy = NonFiniteFloatPolicy::PassThrough;
     options.null_as_string = true;
+    options.leading_zero_numbers_as_strings = true;
+    options.with_snippet = false;
+    let mut budget = serde_saphyr::Budget::default();
+    budget.enforce_alias_anchor_ratio = false;
+    options.budget = Some(budget);
     options
 }
 
@@ -81,9 +89,17 @@ mod tests {
 
     #[test]
     fn integers_use_the_core_schema_radix_prefixes() {
-        assert_eq!(parse("a: [0o14, 0x1F, 12]").unwrap(), json!({"a": [12, 31, 12]}));
-        let value = parse("a: 014").unwrap();
-        assert_eq!(value["a"].as_f64(), Some(14.0), "014 is decimal, not octal");
+        assert_eq!(parse("a: [0o14, 0x1F, 12, 0, 0.5]").unwrap(), json!({"a": [12, 31, 12, 0, 0.5]}));
+    }
+
+    #[test]
+    fn numbers_with_redundant_leading_zeros_stay_strings() {
+        assert_eq!(
+            parse("a: [014, 0755, -007]").unwrap(),
+            json!({"a": ["014", "0755", "-007"]})
+        );
+        let name = from_str::<Named>("name: 014").unwrap().name;
+        assert_eq!(name, "014");
     }
 
     #[test]
@@ -122,6 +138,24 @@ mod tests {
     fn null_like_scalars_are_usable_as_keys() {
         assert_eq!(parse("null: c").unwrap(), json!({"null": "c"}));
         assert_eq!(parse("~: d").unwrap(), json!({"~": "d"}));
+    }
+
+    #[test]
+    fn one_anchor_can_be_referenced_many_times() {
+        let mut input = String::from("base: &u {name: up}\nservices:\n");
+        for i in 0..300 {
+            input.push_str(&format!("  - {{name: s{i}, upstream: *u}}\n"));
+        }
+        let value = parse(&input).unwrap();
+        assert_eq!(value["services"].as_array().unwrap().len(), 300);
+    }
+
+    #[test]
+    fn parse_errors_report_the_location_without_the_input() {
+        let err = parse("password: s3cr3t-token\nkey: [unterminated\nother: x\n").unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("line 3"), "unexpected error: {text}");
+        assert!(!text.contains("s3cr3t"), "error leaks the input: {text}");
     }
 
     #[test]
