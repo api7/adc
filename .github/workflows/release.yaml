@@ -107,8 +107,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.arch }}
+      - name: Install cargo-auditable
+        run: cargo install cargo-auditable --locked
       - name: Build adc-cli
-        run: cargo build --release -p adc-cli
+        run: cargo auditable build --release -p adc-cli
 
       - name: Check glibc floor
         run: |
@@ -203,8 +205,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: musl-${{ matrix.arch }}
+      - name: Install cargo-auditable
+        run: cargo install cargo-auditable --locked
       - name: Build adc-cli
-        run: cargo build --release -p adc-cli --target ${{ matrix.target }}
+        run: cargo auditable build --release -p adc-cli --target ${{ matrix.target }}
 
       - name: Check static linking
         shell: bash
@@ -312,8 +316,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.arch }}
+      - name: Install cargo-auditable
+        run: cargo install cargo-auditable --locked
       - name: Build adc-cli
-        run: cargo build --release -p adc-cli
+        run: cargo auditable build --release -p adc-cli
 
       - name: Compress adc
         shell: pwsh
@@ -358,8 +364,10 @@ jobs:
           rustup default stable
           rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install cargo-auditable
+        run: cargo install cargo-auditable --locked
       - name: Build adc-cli
-        run: cargo build --release -p adc-cli --target ${{ matrix.target }}
+        run: cargo auditable build --release -p adc-cli --target ${{ matrix.target }}
 
       - name: Split debug info
         run: |
