@@ -446,7 +446,7 @@ mod tests {
         sort_keys_recursively(&mut value);
 
         let yaml = serde_saphyr::to_string(&value).unwrap();
-        assert_eq!(yaml, "apple:\n  a: 2\n  z: 1\nmango:\n- b: 2\n  y: 1\nzebra: 1\n");
+        assert_eq!(yaml, "apple:\n  a: 2\n  z: 1\nmango:\n- b: 2\n  \"y\": 1\nzebra: 1\n");
 
         let json = serde_json::to_string(&value).unwrap();
         assert_eq!(json, r#"{"apple":{"a":2,"z":1},"mango":[{"b":2,"y":1}],"zebra":1}"#);
