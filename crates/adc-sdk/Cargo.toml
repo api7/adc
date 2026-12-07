@@ -15,7 +15,7 @@ thiserror = { workspace = true }
 schemars = { workspace = true }
 jsonschema = { workspace = true }
 jiff = { workspace = true }
-serde-saphyr = { version = "2", default-features = false, features = ["serialize", "deserialize"] }
+serde-saphyr = { version = "3", default-features = false, features = ["serialize", "deserialize"] }
 
 [[bin]]
 name = "export-schema"
