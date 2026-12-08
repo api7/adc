@@ -13,6 +13,10 @@ use indicatif::ProgressStyle;
 use tracing::Instrument;
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
+/// Names of the spans that `IndicatifLayer` draws as spinner rows.
+pub const STAGE_SPAN_NAME: &str = "adc_stage";
+pub const INFO_SPAN_NAME: &str = "adc_info";
+
 static VERBOSE: AtomicU8 = AtomicU8::new(1);
 
 /// `{spinner} {msg}` with the finished frame recolored to `finish_glyph`
@@ -75,7 +79,7 @@ where
     }
 
     if interactive() {
-        let span = tracing::info_span!("adc_stage");
+        let span = tracing::info_span!(STAGE_SPAN_NAME);
         span.pb_set_style(&spinner_style());
         span.pb_set_message(message);
         span.pb_set_finish_message(message);
@@ -116,7 +120,7 @@ pub fn info(message: &str) {
     }
 
     if interactive() {
-        let span = tracing::info_span!("adc_info");
+        let span = tracing::info_span!(INFO_SPAN_NAME);
         span.pb_set_style(&info_style());
         span.pb_set_message(message);
         span.pb_set_finish_message(message);
