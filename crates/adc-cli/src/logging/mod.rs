@@ -121,7 +121,8 @@ pub fn init(verbose: u8) {
 
 /// `IndicatifLayer` draws a row for every span it accepts, including the
 /// internal spans of dependencies such as `h2`, so only the spans created by
-/// `progress` are allowed.
+/// `progress` are allowed. Never add `http_request` here: `IndicatifLayer`
+/// panics under concurrent spans of that name.
 fn draws_spinner(span_name: &str) -> bool {
     matches!(span_name, progress::STAGE_SPAN_NAME | progress::INFO_SPAN_NAME)
 }
