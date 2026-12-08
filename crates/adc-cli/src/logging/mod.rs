@@ -20,6 +20,8 @@ use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+use crate::progress;
+
 mod http_debug;
 mod sync_debug;
 pub mod sync_report;
@@ -111,13 +113,38 @@ pub fn init(verbose: u8) {
         .with(sync_slots_layer)
         .with(sync_report_layer)
         .with(http_debug_layer)
-        // Excludes sync_event/http_request: those render through the
-        // layers above, not IndicatifLayer's default one-row-per-span
-        // (which also panics under concurrent http_request spans).
         .with(indicatif_layer.with_filter(filter_fn(move |metadata| {
-            show_progress
-                && metadata.name() != adc_sdk::SYNC_EVENT_SPAN_NAME
-                && metadata.name() != adc_backend_core::HTTP_REQUEST_SPAN_NAME
+            show_progress && draws_spinner(metadata.name())
         })))
         .init();
+}
+
+/// `IndicatifLayer` draws a row for every span it accepts, including the
+/// internal spans of dependencies such as `h2`, so only the spans created by
+/// `progress` are allowed. Never add `http_request` here: `IndicatifLayer`
+/// panics under concurrent spans of that name.
+fn draws_spinner(span_name: &str) -> bool {
+    matches!(span_name, progress::STAGE_SPAN_NAME | progress::INFO_SPAN_NAME)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_progress_spans_draw_a_spinner() {
+        assert!(draws_spinner(progress::STAGE_SPAN_NAME));
+        assert!(draws_spinner(progress::INFO_SPAN_NAME));
+
+        for name in [
+            "Connection",
+            "poll",
+            "pop_frame",
+            "popped",
+            adc_sdk::SYNC_EVENT_SPAN_NAME,
+            adc_backend_core::HTTP_REQUEST_SPAN_NAME,
+        ] {
+            assert!(!draws_spinner(name), "{name} should not draw a spinner");
+        }
+    }
 }
