@@ -188,10 +188,11 @@ async fn cmd_sync(args: SyncArgs) -> Result<(), CliError> {
         exit_on_failure: Some(true),
     };
 
+    let total = events.len();
     if progress::interactive() && progress::verbose() > 0 {
-        logging::sync_slots::start(events.len() as u64);
+        logging::sync_slots::start(total as u64);
     } else if progress::verbose() == 1 {
-        logging::sync_report::start(events.len() as u64);
+        logging::sync_report::start(total as u64);
     }
     let sync_result = backend.sync(events, opts).await;
     logging::sync_slots::finish();
@@ -235,7 +236,9 @@ async fn cmd_sync(args: SyncArgs) -> Result<(), CliError> {
         }
     }
     // `progress::info`, not `stage`: a fact, not a start/finish task.
-    let applied = results.len() - failed;
+    // Counted from the events, not the results: a delete cascaded by its
+    // parent's is applied without having a result of its own.
+    let applied = total - failed;
     let summary = format!("Sync completed: {applied} applied, {failed} failed");
     progress::info(&summary);
     if failed > 0 {

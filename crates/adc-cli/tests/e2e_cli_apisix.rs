@@ -228,6 +228,44 @@ fn sync_deletes_resources_that_left_the_file() {
 
 #[test]
 #[ignore]
+fn sync_counts_deletes_cascaded_by_their_parent_as_applied() {
+    if apisix_version() < semver::Version::new(3, 11, 0) {
+        eprintln!("skipping: consumer credentials require apisix >= 3.11.0");
+        return;
+    }
+
+    let dir = scratch_dir("sync_cascade");
+    let label = "adc-cli-e2e=sync-cascade";
+    cleanup(&dir, label);
+    let file = write_file(
+        &dir,
+        "adc.yaml",
+        r#"consumers:
+  - username: cli_e2e_cascade
+    credentials:
+      - name: cli-e2e-cascade-key
+        type: key-auth
+        config:
+          key: cli-e2e-cascade-key
+"#,
+    );
+    let created = adc(&dir, "sync", &["-f", &file, "--label-selector", label]);
+    assert!(created.status.success(), "{}{}", stdout(&created), stderr(&created));
+
+    let empty = write_file(&dir, "empty.yaml", "services: []\n");
+    let sync = adc(&dir, "sync", &["-f", &empty, "--label-selector", label, "--verbose", "2"]);
+    let output = format!("{}{}", stdout(&sync), stderr(&sync));
+
+    assert!(sync.status.success(), "{output}");
+    assert!(output.contains("Sync completed: 2 applied, 0 failed"), "{output}");
+    assert!(
+        output.contains("No request sent, cascaded by deletion of consumer \"cli_e2e_cascade\""),
+        "{output}"
+    );
+}
+
+#[test]
+#[ignore]
 fn sync_leaves_resources_outside_the_label_selector_alone() {
     let dir = scratch_dir("sync_scope");
     let mine = "adc-cli-e2e=scope-mine";

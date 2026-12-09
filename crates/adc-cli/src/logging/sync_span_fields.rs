@@ -9,6 +9,9 @@ pub struct SpanFields {
     pub resource_type: String,
     pub resource_name: String,
     pub event_type: String,
+    /// The deleted parent that removed this resource. Set only for an event
+    /// that sends no request of its own.
+    pub cascaded_by: Option<String>,
     pub error: Option<String>,
 }
 
@@ -27,6 +30,7 @@ impl Visit for SpanFields {
             "resource_type" => self.resource_type = value.to_string(),
             "resource_name" => self.resource_name = value.to_string(),
             "event_type" => self.event_type = value.to_string(),
+            "cascaded_by" => self.cascaded_by = Some(value.to_string()),
             "error" => self.error = Some(value.to_string()),
             _ => {}
         }
@@ -37,6 +41,7 @@ impl Visit for SpanFields {
             "resource_type" => self.resource_type = format!("{value:?}"),
             "resource_name" => self.resource_name = format!("{value:?}"),
             "event_type" => self.event_type = format!("{value:?}"),
+            "cascaded_by" => self.cascaded_by = Some(format!("{value:?}")),
             "error" => self.error = Some(format!("{value:?}")),
             _ => {}
         }

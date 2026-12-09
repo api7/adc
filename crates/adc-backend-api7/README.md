@@ -18,6 +18,12 @@
 | 3.9.25   | ✅                                                                                               |
 | 3.10.11  | ✅                                                                                               |
 
+## Cascaded deletes
+
+Deleting a service removes its routes, stream routes and upstreams, and deleting a consumer removes its credentials. When a sync deletes both a parent and one of these children, the backend sends only the parent delete. Once it succeeds, each child is reported to the sync progress as completed, but none appears in the sync results. If the parent delete fails, the children are not reported at all. Child deletes whose parent is kept are still sent.
+
+As a consequence, the sync results can be shorter than the event list, so do not count applied events from them.
+
 ## Running E2E tests locally
 
 The E2E tests are `#[ignore]`d and run against a live dashboard started from [`e2e/api7`](../../e2e/api7/docker-compose.yaml) with `docker compose up -d`.

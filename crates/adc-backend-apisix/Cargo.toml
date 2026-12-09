@@ -27,6 +27,7 @@ tracing = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+tracing-subscriber = { workspace = true }
 adc-backend-apisix = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 axum = { workspace = true }
