@@ -1,9 +1,10 @@
 //! YAML reading and writing shared by every crate that handles configuration.
 //!
 //! Scalars follow the YAML 1.2 core schema for both reading and writing: only
-//! `true` and `false` (in the usual letter cases) are booleans, `1_000` is a
-//! string, and output never quotes a string just because a YAML 1.1 reader would
-//! misread it.
+//! `true` and `false` (in the usual letter cases) are booleans, `1_000` and
+//! `0X1F` are strings, and output never quotes a string just because a YAML 1.1
+//! reader would misread it. A type tag needs the `!!` form: `!!str 1` is a
+//! string, while `!str 1` is a local tag that does not change the type.
 //!
 //! Reading stays lenient where documents written earlier may rely on it: a
 //! repeated mapping key keeps its last value, non-finite floats such as `.inf`
@@ -21,7 +22,8 @@ pub use serde_saphyr::{Error, SerializeError};
 fn parse_options() -> serde_saphyr::Options {
     let mut options = serde_saphyr::Options::default();
     options.strict_booleans = true;
-    options.underscored_numbers_as_strings = true;
+    options.allow_numeric_underscores = false;
+    options.lowercase_radix_prefixes_only = true;
     options.duplicate_keys = DuplicateKeyPolicy::LastWins;
     options.non_finite_float_policy = NonFiniteFloatPolicy::PassThrough;
     options.null_as_string = true;
@@ -90,6 +92,12 @@ mod tests {
     #[test]
     fn integers_use_the_core_schema_radix_prefixes() {
         assert_eq!(parse("a: [0o14, 0x1F, 12, 0, 0.5]").unwrap(), json!({"a": [12, 31, 12, 0, 0.5]}));
+    }
+
+    #[test]
+    fn uppercase_radix_prefixes_do_not_make_a_number() {
+        let value = parse("a: [0X1F, 0O14, 0B11]").unwrap();
+        assert_eq!(value, json!({"a": ["0X1F", "0O14", "0B11"]}));
     }
 
     #[test]
