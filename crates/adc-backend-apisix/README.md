@@ -71,7 +71,9 @@ This resource is not supported at this time, they will be excluded by the dump a
 
 ### Consumer credentials are deleted together with their consumer
 
-When a sync deletes a consumer, APISIX removes the consumer's credentials with it. The backend drops the credential delete events whose consumer is deleted in the same sync instead of sending them, so they do not appear in the sync results. Credential deletes for consumers that are kept are still sent.
+When a sync deletes a consumer, APISIX removes the consumer's credentials with it. The backend does not send the credential delete events whose consumer is deleted in the same sync. Once the consumer delete succeeds, each of them is reported to the sync progress as completed, but none appears in the sync results. If the consumer delete fails, they are not reported at all. Credential deletes for consumers that are kept are still sent.
+
+As a consequence, the sync results can be shorter than the event list, so do not count applied events from them.
 
 ### The output of dump is not same which Apache APISIX
 

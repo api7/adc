@@ -24,6 +24,7 @@ tokio = { workspace = true, features = ["macros", "sync"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
+tracing-subscriber = { workspace = true }
 adc-backend-api7 = { workspace = true, features = ["test-utils"] }
 adc-differ = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }

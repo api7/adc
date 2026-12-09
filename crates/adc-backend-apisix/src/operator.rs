@@ -27,7 +27,7 @@
 //!   while still letting e.g. all SSL creates happen before any upstream
 //!   creates, matching the differ's own topological ordering.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use adc_backend_core::{
     HttpClient, Method, RetryPolicy, concurrent_map, concurrent_map_until_err,
@@ -79,16 +79,23 @@ impl Operator {
         let exit_on_failure = opts.exit_on_failure.unwrap_or(DEFAULT_EXIT_ON_FAILURE);
 
         let mut results = Vec::new();
-        for group in group_events(preprocess_events(events)) {
+        let (events, cascaded) = preprocess_events(events);
+        let cascaded = &cascaded;
+        let apply = |event| async move {
+            let outcome = self.apply(event).await;
+            report_cascaded(&outcome, cascaded);
+            outcome
+        };
+        for group in group_events(events) {
             if exit_on_failure {
                 let group_results =
-                    concurrent_map_until_err(group, opts.concurrent, |event| self.apply(event))
+                    concurrent_map_until_err(group, opts.concurrent, apply)
                         .await
                         .map_err(|(_, error)| error)?;
                 results.extend(group_results);
             } else {
                 let group_results =
-                    concurrent_map(group, opts.concurrent, |event| self.apply(event)).await;
+                    concurrent_map(group, opts.concurrent, apply).await;
                 for outcome in group_results {
                     match outcome {
                         Ok(result) => results.push(result),
@@ -291,10 +298,14 @@ mod retry_tests {
     }
 }
 
-/// Drops a credential `DELETE` whose parent consumer is also deleted in this
-/// batch. APISIX deletes a consumer's credentials together with the consumer,
-/// so a separate delete would be redundant.
-fn preprocess_events(events: Vec<Event>) -> Vec<Event> {
+/// Child deletes that are not sent, keyed by the parent whose delete removes
+/// them.
+type Cascaded = HashMap<(ResourceType, String), Vec<Event>>;
+
+/// Separates out a credential `DELETE` whose parent consumer is also deleted
+/// in this batch. APISIX deletes a consumer's credentials together with the
+/// consumer, so a separate delete would be redundant.
+fn preprocess_events(events: Vec<Event>) -> (Vec<Event>, Cascaded) {
     let deleted_consumer_ids: HashSet<String> = events
         .iter()
         .filter(|e| {
@@ -303,16 +314,49 @@ fn preprocess_events(events: Vec<Event>) -> Vec<Event> {
         .map(|e| e.resource_id.clone())
         .collect();
 
-    events
-        .into_iter()
-        .filter(|e| {
-            !(e.resource_type == ResourceType::ConsumerCredential
-                && e.event_type() == EventType::Delete
-                && e.parent_id
-                    .as_deref()
-                    .is_some_and(|id| deleted_consumer_ids.contains(id)))
-        })
-        .collect()
+    let mut remaining = Vec::new();
+    let mut cascaded = Cascaded::new();
+    for event in events {
+        let consumer_id = event.parent_id.clone().filter(|id| {
+            event.resource_type == ResourceType::ConsumerCredential
+                && event.event_type() == EventType::Delete
+                && deleted_consumer_ids.contains(id)
+        });
+        match consumer_id {
+            Some(id) => cascaded.entry((ResourceType::Consumer, id)).or_default().push(event),
+            None => remaining.push(event),
+        }
+    }
+    (remaining, cascaded)
+}
+
+/// Reports the children of a successfully deleted parent as completed, one
+/// `SYNC_EVENT_SPAN_NAME` span each, so that progress accounts for every
+/// event. They get no `BackendSyncResult` because no request was sent.
+fn report_cascaded(
+    outcome: &Result<BackendSyncResult, (Event, BackendError)>,
+    cascaded: &Cascaded,
+) {
+    let Ok(BackendSyncResult { success: true, event: Some(parent), .. }) = outcome else {
+        return;
+    };
+    if parent.event_type() != EventType::Delete {
+        return;
+    }
+    let Some(children) = cascaded.get(&(parent.resource_type, parent.resource_id.clone())) else {
+        return;
+    };
+    let cascaded_by = format!("{} \"{}\"", parent.resource_type, parent.resource_name);
+    for child in children {
+        let _span = tracing::info_span!(
+            SYNC_EVENT_SPAN_NAME,
+            resource_type = %child.resource_type,
+            resource_name = %child.resource_name,
+            event_type = ?child.event_type(),
+            cascaded_by = %cascaded_by,
+            success = true,
+        );
+    }
 }
 
 /// Buckets events by `(resource_type, event_type)`, preserving each
@@ -660,7 +704,7 @@ mod tests {
 
     #[test]
     fn a_credential_delete_whose_parent_consumer_is_also_deleted_is_dropped() {
-        let events = preprocess_events(vec![
+        let (events, _) = preprocess_events(vec![
             delete(ResourceType::ConsumerCredential, "cred-1", Some("c1")),
             delete(ResourceType::Consumer, "c1", None),
         ]);
@@ -671,7 +715,7 @@ mod tests {
 
     #[test]
     fn a_credential_delete_whose_parent_consumer_is_kept_survives_preprocessing() {
-        let events = preprocess_events(vec![
+        let (events, _) = preprocess_events(vec![
             delete(ResourceType::Consumer, "c1", None),
             delete(ResourceType::ConsumerCredential, "cred-2", Some("c2")),
             create(ResourceType::ConsumerCredential, "cred-3"),
@@ -984,5 +1028,78 @@ mod tests {
             requests[0].1
         );
         assert!(!requests[0].1.contains("/../"), "{}", requests[0].1);
+    }
+
+    /// Records the fields of every span created while it is installed.
+    #[derive(Clone, Default)]
+    struct SpanCapture(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SpanCapture {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _id: &tracing::span::Id,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Fields(Vec<String>);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                    self.0.push(format!("{}={value:?}", field.name()));
+                }
+            }
+            let mut fields = Fields(Vec::new());
+            attrs.record(&mut fields);
+            let line = format!("{} {}", attrs.metadata().name(), fields.0.join(" "));
+            self.0.lock().unwrap().push(line);
+        }
+    }
+
+    fn captured_spans(run: impl FnOnce()) -> Vec<String> {
+        use tracing_subscriber::layer::SubscriberExt;
+        let capture = SpanCapture::default();
+        let subscriber = tracing_subscriber::registry().with(capture.clone());
+        tracing::subscriber::with_default(subscriber, run);
+        capture.0.lock().unwrap().clone()
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn succeeded(event: Event) -> Result<BackendSyncResult, (Event, BackendError)> {
+        Ok(BackendSyncResult { success: true, event: Some(event), error: None, server: None, confirmed: None })
+    }
+
+    fn parent_delete() -> Event {
+        delete(ResourceType::Consumer, "c1", None)
+    }
+
+    fn child_delete(id: &str) -> Event {
+        delete(ResourceType::ConsumerCredential, id, Some("c1"))
+    }
+
+    #[test]
+    fn a_successful_parent_delete_reports_each_cascaded_child() {
+        let (events, cascaded) = preprocess_events(vec![
+            child_delete("child-1"),
+            child_delete("child-2"),
+            parent_delete(),
+        ]);
+
+        let spans = captured_spans(|| report_cascaded(&succeeded(events[0].clone()), &cascaded));
+
+        assert_eq!(
+            spans,
+            ["child-1", "child-2"].map(|child| format!(
+                "sync_event resource_type=consumer_credential resource_name={child} event_type=Delete cascaded_by=consumer \"c1\" success=true"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_failed_parent_delete_reports_no_cascaded_child() {
+        let (events, cascaded) = preprocess_events(vec![child_delete("child-1"), parent_delete()]);
+        let failed = Err((events[0].clone(), BackendError::Other("boom".into())));
+
+        let spans = captured_spans(|| report_cascaded(&failed, &cascaded));
+
+        assert!(spans.is_empty(), "{spans:?}");
     }
 }
