@@ -27,4 +27,10 @@ pub enum FieldMeta {
     Array {
         strip_item_fields: &'static [&'static str],
     },
+    /// An object field compared as a whole, except for the given paths
+    /// (relative to the field), which are left out of the comparison but
+    /// still sent in the update.
+    Object {
+        ignored_paths: &'static [&'static [&'static str]],
+    },
 }
