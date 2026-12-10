@@ -293,6 +293,8 @@ impl DifferV4 {
             }
         }
 
+        // After `output_local_item` is settled, so ignored values are still sent.
+        apply_ignored_paths(meta, &mut merged_local_item, &mut remote_item);
         let diff = diff_value(&remote_item, &merged_local_item);
 
         if !plugin_changed && diff.is_none() && sub_events.is_empty() {
@@ -431,6 +433,33 @@ fn apply_atomic_strips(meta: &ResourceDifferMeta, local_item: &mut Value, remote
                 for item in arr.iter_mut() {
                     strip_key(item, sub_field);
                 }
+            }
+        }
+    }
+}
+
+/// Remove the paths declared by `FieldMeta::Object { ignored_paths }` from
+/// both sides before comparison.
+fn apply_ignored_paths(meta: &ResourceDifferMeta, local_item: &mut Value, remote_item: &mut Value) {
+    for (field_name, field_meta) in meta.fields {
+        let FieldMeta::Object { ignored_paths } = field_meta else { continue };
+        for path in *ignored_paths {
+            for item in [&mut *local_item, &mut *remote_item] {
+                if let Some(field) = item.get_mut(*field_name) {
+                    strip_path(field, path);
+                }
+            }
+        }
+    }
+}
+
+fn strip_path(v: &mut Value, path: &[&str]) {
+    match path {
+        [] => {}
+        [key] => strip_key(v, key),
+        [head, rest @ ..] => {
+            if let Some(child) = v.get_mut(*head) {
+                strip_path(child, rest);
             }
         }
     }

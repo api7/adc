@@ -189,6 +189,55 @@ fn sync_dump_and_diff_round_trip() {
 
 #[test]
 #[ignore]
+fn diff_is_clean_after_syncing_an_upstream_client_key() {
+    let dir = scratch_dir("upstream_client_key");
+    let label = "adc-cli-e2e=upstream-client-key";
+    cleanup(&dir, label);
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/apisix");
+    let tls = serde_json::json!({
+        "client_cert": std::fs::read_to_string(fixtures.join("test-ssl.cer")).unwrap(),
+        "client_key": std::fs::read_to_string(fixtures.join("test-ssl.key")).unwrap(),
+    });
+    let config = serde_json::json!({
+        "services": [{
+            "name": "cli-e2e-upstream-client-key",
+            "upstream": {
+                "scheme": "https",
+                "nodes": [{ "host": "127.0.0.1", "port": 8443, "weight": 100 }],
+                "tls": tls,
+            },
+        }],
+    });
+    let file = write_file(&dir, "adc.yaml", &config.to_string());
+
+    let sync = adc(&dir, "sync", &["-f", &file, "--label-selector", label]);
+    assert!(sync.status.success(), "{}{}", stdout(&sync), stderr(&sync));
+
+    // The gateway returns the stored client_key encrypted, so it must not
+    // count as a change. Other fields are not asserted: older gateways fill
+    // in defaults the file does not carry.
+    let diff = adc(&dir, "diff", &["-f", &file, "--label-selector", label]);
+    assert!(diff.status.success(), "{}", stderr(&diff));
+    let events: serde_json::Value =
+        adc_sdk::yaml::from_str(&std::fs::read_to_string(dir.join("diff.yaml")).unwrap()).unwrap();
+    let paths: Vec<&serde_json::Value> = events
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|event| event.get("diff").and_then(|d| d.as_array()))
+        .flatten()
+        .filter_map(|d| d.get("path"))
+        .collect();
+    assert!(
+        !paths.iter().any(|p| p.as_array().is_some_and(|p| p.iter().any(|k| k == "client_key"))),
+        "{paths:?}"
+    );
+
+    cleanup(&dir, label);
+}
+
+#[test]
+#[ignore]
 fn diff_reports_pending_changes_without_applying_them() {
     let dir = scratch_dir("diff_pending");
     let label = "adc-cli-e2e=diff-pending";

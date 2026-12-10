@@ -72,6 +72,7 @@ pub fn differ_meta(resource_type: ResourceType) -> ResourceDifferMeta {
                 ("plugins", FieldMeta::ObjectMap),
                 ("routes", FieldMeta::Map { list_map_key: "name", nested: true, config_key: None }),
                 ("stream_routes", FieldMeta::Map { list_map_key: "name", nested: true, config_key: None }),
+                ("upstream", FieldMeta::Object { ignored_paths: UPSTREAM_IGNORED_PATHS }),
             ],
         },
 
@@ -163,7 +164,7 @@ pub fn differ_meta(resource_type: ResourceType) -> ResourceDifferMeta {
             generate_id: |r, parent| generate_id_with_parent(r, parent),
             propagates_parent_name: true,
             resolve_default_type: None,
-            fields: &[],
+            fields: &[("tls", FieldMeta::Object { ignored_paths: TLS_IGNORED_PATHS })],
         },
 
         // CONSUMER_GROUP is not yet reachable via InternalConfiguration (no
@@ -192,6 +193,12 @@ pub fn differ_meta(resource_type: ResourceType) -> ResourceDifferMeta {
         ResourceType::InternalStreamService => unreachable!("internal use only, never diffed directly"),
     }
 }
+
+/// The backend stores `tls.client_key` encrypted and returns the ciphertext,
+/// so it never equals the local PEM. Compare `client_cert` only: the key is
+/// bound to the certificate, so a key rotation changes the certificate too.
+const TLS_IGNORED_PATHS: &[&[&str]] = &[&["client_key"]];
+const UPSTREAM_IGNORED_PATHS: &[&[&str]] = &[&["tls", "client_key"]];
 
 fn join_snis(r: &Value) -> String {
     r.get("snis")
