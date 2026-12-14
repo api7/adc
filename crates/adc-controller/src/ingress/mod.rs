@@ -1,5 +1,6 @@
 //! Translates the Ingresses this controller owns into ADC configuration.
 
+pub mod certificate;
 pub mod class;
 pub mod plan;
 pub mod endpoints;

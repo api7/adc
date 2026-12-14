@@ -8,6 +8,7 @@ use k8s_openapi::api::networking::v1::{Ingress, IngressBackend, IngressTLS};
 use serde_json::{Value, json};
 
 use super::Issue;
+use super::certificate::{self, Refusal};
 use super::endpoints::{external_name_nodes, nodes, scheme_of};
 use super::snapshot::Snapshot;
 use crate::quarantine::value_hash;
@@ -131,35 +132,6 @@ fn uris(kind: PathKind, path: &str) -> Vec<String> {
     }
 }
 
-/// The DNS names in the subject alternative names of the first certificate of a PEM, or `None` when it
-/// is not a readable certificate.
-fn certificate_names(pem: &str) -> Option<Vec<String>> {
-    use x509_parser::extensions::GeneralName;
-    let (_, block) = x509_parser::pem::parse_x509_pem(pem.as_bytes()).ok()?;
-    let certificate = block.parse_x509().ok()?;
-    let names = match certificate.subject_alternative_name() {
-        Ok(Some(san)) => san
-            .value
-            .general_names
-            .iter()
-            .filter_map(|name| match name {
-                GeneralName::DNSName(dns) => Some((*dns).to_string()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    Some(names)
-}
-
-/// An unencrypted private key in a complete PEM block whose body is exactly one DER sequence.
-fn is_private_key(pem: &str) -> bool {
-    x509_parser::pem::Pem::iter_from_buffer(pem.as_bytes()).next().and_then(Result::ok).is_some_and(|block| {
-        matches!(block.label.as_str(), "PRIVATE KEY" | "RSA PRIVATE KEY" | "EC PRIVATE KEY")
-            && x509_parser::der_parser::der::parse_der_sequence(&block.contents).is_ok_and(|(rest, _)| rest.is_empty())
-    })
-}
-
 /// One SSL for one `spec.tls` entry, with only the hosts that entry names. The SSL has to pass the lint
 /// that every merged document goes through, so a bad Secret costs the entry and never the whole Ingress.
 fn tls_entry(namespace: &str, entry: &IngressTLS, snapshot: &Snapshot, issues: &mut Vec<Issue>) -> Option<Value> {
@@ -179,14 +151,17 @@ fn tls_entry(namespace: &str, entry: &IngressTLS, snapshot: &Snapshot, issues: &
         issues.push(Issue::new("SecretInvalid", format!("Secret {namespace}/{secret_name} needs readable tls.crt and tls.key")));
         return None;
     };
-    let Some(names) = certificate_names(&certificate) else {
-        issues.push(Issue::new("CertificateUnreadable", format!("tls.crt of Secret {namespace}/{secret_name} is not a PEM certificate")));
-        return None;
+    let names = match certificate::check(&certificate, &key) {
+        Ok(names) => names,
+        Err(Refusal::Certificate(why)) => {
+            issues.push(Issue::new("CertificateUnreadable", format!("tls.crt of Secret {namespace}/{secret_name} {why}")));
+            return None;
+        }
+        Err(Refusal::Key(why)) => {
+            issues.push(Issue::new("SecretInvalid", format!("tls.key of Secret {namespace}/{secret_name} {why}")));
+            return None;
+        }
     };
-    if !is_private_key(&key) {
-        issues.push(Issue::new("SecretInvalid", format!("tls.key of Secret {namespace}/{secret_name} is not a PEM private key")));
-        return None;
-    }
     let mut hosts: Vec<String> = entry.hosts.clone().unwrap_or_default().into_iter().filter(|host| !host.is_empty()).collect();
     if hosts.is_empty() {
         if names.is_empty() {
@@ -752,10 +727,57 @@ mod tests {
         }
     }
 
+    fn translated_with_key(key: &str) -> Translated {
+        let (ingress, snapshot) = with_tls(
+            json!([{ "hosts": ["a.example.com"], "secretName": "cert" }]),
+            vec![tls_secret("cert", "kubernetes.io/tls", &[("tls.crt", CERT), ("tls.key", key)])],
+        );
+        translate(&ingress, &snapshot)
+    }
+
     #[test]
-    fn rsa_and_ec_private_keys_are_accepted_by_label() {
-        assert!(is_private_key(&KEY.replace("BEGIN PRIVATE", "BEGIN EC PRIVATE").replace("END PRIVATE", "END EC PRIVATE")));
-        assert!(is_private_key(KEY));
+    fn a_sec1_key_of_the_certificate_is_served() {
+        let t = translated_with_key(crate::testing::TLS_KEY_SEC1);
+        assert!(t.issues.is_empty(), "{:?}", t.issues);
+        assert_eq!(t.ssls.len(), 1);
+    }
+
+    #[test]
+    fn a_valid_key_of_another_certificate_is_refused() {
+        let t = translated_with_key(crate::testing::TLS_OTHER_KEY);
+        assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["SecretInvalid"]);
+        assert!(t.issues[0].message.contains("does not belong"), "{}", t.issues[0].message);
+        assert!(t.ssls.is_empty() && !services(&t).is_empty());
+    }
+
+    #[test]
+    fn a_der_sequence_that_holds_no_key_is_refused() {
+        for label in ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"] {
+            let t = translated_with_key(&format!("-----BEGIN {label}-----\nMAA=\n-----END {label}-----\n"));
+            assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["SecretInvalid"], "{label}");
+        }
+    }
+
+    #[test]
+    fn a_broken_certificate_later_in_the_chain_is_unreadable() {
+        let chain = format!("{CERT}-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n");
+        let (ingress, snapshot) = with_tls(
+            json!([{ "hosts": ["a.example.com"], "secretName": "cert" }]),
+            vec![tls_secret("cert", "kubernetes.io/tls", &[("tls.crt", chain.as_str()), ("tls.key", KEY)])],
+        );
+        let t = translate(&ingress, &snapshot);
+        assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["CertificateUnreadable"]);
+    }
+
+    #[test]
+    fn a_certificate_block_with_a_broken_body_is_unreadable() {
+        let broken = "-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n";
+        let (ingress, snapshot) = with_tls(
+            json!([{ "hosts": ["a.example.com"], "secretName": "cert" }]),
+            vec![tls_secret("cert", "kubernetes.io/tls", &[("tls.crt", broken), ("tls.key", KEY)])],
+        );
+        let t = translate(&ingress, &snapshot);
+        assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["CertificateUnreadable"]);
     }
 
     #[test]

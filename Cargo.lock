@@ -141,6 +141,7 @@ dependencies = [
  "kube",
  "kube-lease-manager",
  "libc",
+ "rustls",
  "schemars",
  "semver",
  "serde",

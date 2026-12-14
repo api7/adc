@@ -28,6 +28,7 @@ semver = { workspace = true }
 url = { workspace = true }
 async-trait = { workspace = true }
 x509-parser = { workspace = true }
+rustls = { workspace = true }
 
 [dev-dependencies]
 tracing-subscriber = { workspace = true }
