@@ -245,6 +245,9 @@ async fn sync_group(
 }
 
 /// What happened to one Ingress in a pass.
+/// What an Ingress owner may read. The gateway's own error can hold its address and response body.
+const BACKEND_REJECTED: &str = "the gateway rejected the update, the controller log has the details";
+
 fn ingress_report(input: &IngressInput, merged: &merge::MergeResult, outcome: Option<&Outcome>) -> IngressReport {
     let mut issues = input.issues.clone();
     for rejection in merged.rejected.iter().filter(|r| status::same(&r.cr, &input.source)) {
@@ -269,8 +272,8 @@ fn ingress_report(input: &IngressInput, merged: &merge::MergeResult, outcome: Op
             issues.push(Issue::new("Quarantined", format!("{} {} is quarantined: {}", key.resource_type, key.id, entry.message)));
         }
     }
-    if let Some(Outcome::Rejected { message, .. }) = outcome {
-        issues.push(Issue::new("BackendRejected", message.clone()));
+    if let Some(Outcome::Rejected { .. }) = outcome {
+        issues.push(Issue::new("BackendRejected", BACKEND_REJECTED));
     }
     issues.sort();
     issues.dedup();
@@ -398,7 +401,7 @@ pub async fn pass(
                 tracing::warn!("sync pass of ADCBackend {}/{} failed: {error}", key.namespace, key.backend);
                 failed.insert(key.clone());
                 rejected.push((key.clone(), error.to_string()));
-                ingress_reports.extend(unsynced(Issue::new("BackendRejected", error.to_string())));
+                ingress_reports.extend(unsynced(Issue::new("BackendRejected", BACKEND_REJECTED)));
             }
         }
     }
@@ -1232,6 +1235,18 @@ mod tests {
         let report = run_with(&ctx, &[], &snapshot, &mut States::new(), Force::None).await;
         assert_eq!(report.ingress.len(), 2);
         assert!(report.ingress.iter().all(|r| !r.synced && r.issues.iter().any(|i| i.reason == "BackendRejected")));
+    }
+
+    #[tokio::test]
+    async fn gateway_error_text_never_reaches_an_ingress_issue() {
+        let (backend, ctx) = setup(Scripted::new(), BackendType::Apisix);
+        *backend.dump_error.lock().unwrap() = Some("POST http://gw.internal:9180/apisix/admin failed: secret-body".into());
+        let snapshot = cluster(vec![web_ingress("web", "ours", 1)], &["10.0.0.1"]);
+        let report = run_with(&ctx, &[], &snapshot, &mut States::new(), Force::None).await;
+        let issue = report.ingress[0].issues.iter().find(|i| i.reason == "BackendRejected").expect("the rejection is reported");
+        assert!(!issue.message.contains("gw.internal") && !issue.message.contains("secret-body"), "{}", issue.message);
+        assert_eq!(report.rejected.len(), 1);
+        assert!(report.rejected[0].1.contains("gw.internal"), "the full text stays for the log");
     }
 
     #[tokio::test]
