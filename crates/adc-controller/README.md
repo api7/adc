@@ -151,7 +151,7 @@ The service account needs:
 - `events.k8s.io`, resources `events`: `create`, `patch`
 - `coordination.k8s.io`, resources `leases`: `get`, `list`, `watch`, `create`, `update`, `patch` in `--lease-namespace`
 
-Everything is watched in all namespaces, so the rules except the lease need a ClusterRole, and `install.yaml` grants them. The lease rule is a namespaced Role. Reading Secrets cluster wide is needed for TLS certificates and for `secretKeyRef` of any `ADCBackend`. A Secret that is not a certificate is dropped from the cache as soon as it is read, only its metadata stays. A change of a Service, EndpointSlice or Secret only starts a pass when an Ingress refers to it, a rotated `ADCBackend` credential is picked up at the next resync. A controller that may not list one of these kinds fails at startup and names the kind.
+Everything is watched in all namespaces, so the rules except the lease need a ClusterRole, and `install.yaml` grants them. The lease rule is a namespaced Role. Reading Secrets cluster wide is needed for TLS certificates and for `secretKeyRef` of any `ADCBackend`. A Secret that is not a certificate is dropped from the cache as soon as it is read, only its metadata stays. A change of a Service, EndpointSlice or Secret only starts a pass when an Ingress refers to it, a rotated `ADCBackend` credential is picked up at the next resync. A controller that may not list or may not watch one of these kinds fails at startup and names the kind and the verb. A slice that is moved to another Service by its `kubernetes.io/service-name` label wakes a pass for the Service it left as well.
 
 ## Ingress
 
@@ -190,13 +190,14 @@ Nodes are the addresses of the pods, never the cluster IP, so the gateway balanc
 
 - All slices of a Service are used, a Service with thousands of endpoints is spread over many slices. An endpoint that shows up in more than one slice is deduplicated by address and port, and the node list is sorted so the same endpoints always produce the same configuration.
 - Only ready endpoints that are not terminating count. An endpoint with several addresses yields one node per address.
+- Only a TCP port of a Service can be the backend of a path, an omitted protocol means TCP, so a number that a UDP entry shares with a TCP entry selects the TCP one.
 - The port of a node is read from each slice by the name of the Service port, because slices carry the resolved target port and one named port can differ between slices.
 - A dual stack Service uses the first family of its `ipFamilies` that has slices, so a pod is not added twice. `FQDN` slices are always included.
 - An `ExternalName` Service yields one node with its `externalName` and the Service port. `appProtocol` `https`, `grpc` and `grpcs` select the upstream scheme.
 
 ### TLS
 
-Every entry of `spec.tls` becomes one ssl with exactly the `hosts` of that entry, served with the certificate of its `secretName`, which has to exist in the namespace of the Ingress and hold a PEM certificate in `tls.crt` and a PEM private key in `tls.key`. Opaque Secrets work as well as `kubernetes.io/tls`. Anything else, including a gateway secret reference such as `$secret://...` or `$env://...`, is refused, so a Secret that does not qualify costs its entry and never the routes of the Ingress. Without `hosts` the names come from the certificate's subject alternative names. Identical entries of several Ingresses collapse into one ssl owned by the oldest Ingress. A missing or unreadable Secret skips the ssl with a Warning Event and leaves the routes in place. Which Secret serves a host that several entries claim is left to the gateway.
+Every entry of `spec.tls` becomes one ssl with exactly the `hosts` of that entry, served with the certificate of its `secretName`, which has to exist in the namespace of the Ingress and hold a PEM certificate in `tls.crt` and a PEM private key in `tls.key` whose body decodes to a key structure. Opaque Secrets work as well as `kubernetes.io/tls`. Anything else, including a gateway secret reference such as `$secret://...` or `$env://...`, is refused, so a Secret that does not qualify costs its entry and never the routes of the Ingress. Without `hosts` the names come from the certificate's subject alternative names. Identical entries of several Ingresses collapse into one ssl owned by the oldest Ingress. A missing or unreadable Secret skips the ssl with a Warning Event and leaves the routes in place. Which Secret serves a host that several entries claim is left to the gateway.
 
 ### Feedback
 
