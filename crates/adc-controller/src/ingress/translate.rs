@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use adc_sdk::resources::UpstreamNode;
-use k8s_openapi::api::core::v1::ServicePort;
+use k8s_openapi::api::core::v1::{Service, ServicePort};
 use k8s_openapi::api::networking::v1::{Ingress, IngressBackend, IngressTLS};
 use serde_json::{Value, json};
 
@@ -57,15 +57,21 @@ struct ServiceDoc {
     routes: BTreeMap<String, Value>,
 }
 
-struct Resolved {
+#[cfg(test)]
+thread_local! {
+    static NODE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The Service and port of a backend. Its nodes are built only for the first path that uses it.
+struct Resolved<'a> {
     service: String,
     port: String,
-    nodes: Vec<UpstreamNode>,
+    target: Option<(&'a Service, &'a ServicePort)>,
     scheme: &'static str,
 }
 
 /// Looks up the Service and port a backend names. `None` means the path is skipped.
-fn resolve(namespace: &str, at: &str, backend: &IngressBackend, snapshot: &Snapshot, issues: &mut Vec<Issue>) -> Option<Resolved> {
+fn resolve<'a>(namespace: &str, at: &str, backend: &IngressBackend, snapshot: &'a Snapshot, issues: &mut Vec<Issue>) -> Option<Resolved<'a>> {
     let Some(target) = &backend.service else {
         let why = if backend.resource.is_some() { "UnsupportedBackend" } else { "InvalidBackend" };
         issues.push(Issue::new(why, format!("{at}: only a Service can be the backend of a path")));
@@ -77,7 +83,7 @@ fn resolve(namespace: &str, at: &str, backend: &IngressBackend, snapshot: &Snaps
     let label = number.map(|n| n.to_string()).or_else(|| name.clone()).unwrap_or_default();
     let Some(service) = snapshot.service(namespace, &target.name) else {
         issues.push(Issue::new("ServiceNotFound", format!("Service {namespace}/{} does not exist", target.name)));
-        return Some(Resolved { service: target.name.clone(), port: label, nodes: Vec::new(), scheme: "http" });
+        return Some(Resolved { service: target.name.clone(), port: label, target: None, scheme: "http" });
     };
     let ports = service.spec.as_ref().and_then(|spec| spec.ports.as_deref()).unwrap_or_default();
     // An HTTP backend is always a TCP port, an omitted protocol means TCP.
@@ -90,16 +96,19 @@ fn resolve(namespace: &str, at: &str, backend: &IngressBackend, snapshot: &Snaps
         issues.push(Issue::new("PortNotFound", format!("{at}: Service {namespace}/{} has no port {label}", target.name)));
         return None;
     };
-    let external = service.spec.as_ref().and_then(|spec| spec.type_.as_deref()) == Some("ExternalName");
-    let nodes = if external {
-        external_name_nodes(service, port).unwrap_or_else(|issue| {
+    Some(Resolved { service: target.name.clone(), port: label, target: Some((service.as_ref(), port)), scheme: scheme_of(port) })
+}
+
+fn nodes_of(namespace: &str, service: &Service, port: &ServicePort, snapshot: &Snapshot, issues: &mut Vec<Issue>) -> Vec<UpstreamNode> {
+    #[cfg(test)]
+    NODE_BUILDS.with(|builds| builds.set(builds.get() + 1));
+    if service.spec.as_ref().and_then(|spec| spec.type_.as_deref()) == Some("ExternalName") {
+        return external_name_nodes(service, port).unwrap_or_else(|issue| {
             issues.push(issue);
             Vec::new()
-        })
-    } else {
-        nodes(service, port, snapshot.slices(namespace, &target.name))
-    };
-    Some(Resolved { service: target.name.clone(), port: label, nodes, scheme: scheme_of(port) })
+        });
+    }
+    nodes(service, port, snapshot.slices(namespace, service.metadata.name.as_deref().unwrap_or_default()))
 }
 
 /// Gateway names stay under their length limit. A long name keeps its start and gets a hash of the whole.
@@ -229,7 +238,7 @@ pub fn translate(ingress: &Ingress, snapshot: &Snapshot) -> Translated {
         }
         let entry = services.entry((resolved.service, resolved.port)).or_insert_with(|| ServiceDoc {
             name: service_name,
-            nodes: resolved.nodes,
+            nodes: resolved.target.map_or_else(Vec::new, |(service, port)| nodes_of(&namespace, service, port, snapshot, issues)),
             scheme: resolved.scheme,
             routes: BTreeMap::new(),
         });
@@ -610,6 +619,16 @@ mod tests {
             assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["PortNotFound"]);
             assert!(services(&t).is_empty());
         }
+    }
+
+    #[test]
+    fn the_nodes_of_a_backend_are_built_once_however_many_paths_use_it() {
+        let paths: Vec<Value> = (0..10).map(|n| path(&format!("/p{n}"), "Prefix", backend("api", json!({ "name": "http" })))).collect();
+        let w = world(json!({ "rules": [rule(None, paths)] }), vec![http_service("api")], vec![slice_of("api", &["10.0.0.1"])]);
+        NODE_BUILDS.with(|builds| builds.set(0));
+        let t = translate(&w.ingress, &w.snapshot);
+        assert_eq!(routes(&services(&t)[0]).len(), 10);
+        assert_eq!(NODE_BUILDS.with(|builds| builds.get()), 1);
     }
 
     #[test]
