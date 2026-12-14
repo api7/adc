@@ -262,7 +262,9 @@ fn ingress_report(input: &IngressInput, merged: &merge::MergeResult, outcome: Op
         None => None,
     };
     for (key, entry) in held.into_iter().flat_map(|q| q.entries()) {
-        if merged.owners.get(key).is_some_and(|owner| status::same(owner, &input.source)) {
+        let owned = merged.owners.get(key).is_some_and(|owner| status::same(owner, &input.source));
+        let asked = key.resource_type == adc_sdk::ResourceType::Ssl && input.ssl_ids.contains(&key.id);
+        if owned || asked {
             issues.push(Issue::new("Quarantined", format!("{} {} is quarantined: {}", key.resource_type, key.id, entry.message)));
         }
     }
@@ -1176,6 +1178,31 @@ mod tests {
         let second = run_with(&ctx, &[], &snapshot, &mut states, Force::All).await;
         assert_eq!(seen(&backend), after_first, "a held resource must not be validated again");
         assert!(second.ingress[0].issues.iter().any(|issue| issue.reason == "Quarantined"));
+    }
+
+    #[tokio::test]
+    async fn a_quarantined_shared_ssl_is_reported_to_every_ingress_that_asks_for_it() {
+        let (backend, ctx) = setup(Scripted::new(), BackendType::Apisix);
+        backend.on_validate(|events| {
+            let ssls: Vec<&str> = events.iter().filter(|e| e.resource_type == adc_sdk::ResourceType::Ssl).map(|e| e.resource_name.as_str()).collect();
+            Ok(invalid_for(events, &ssls))
+        });
+        let with_tls = |name: &str, secs: i64| {
+            let mut ingress = (*web_ingress(name, "ours", secs)).clone();
+            ingress.spec.as_mut().unwrap().tls = Some(serde_json::from_value(serde_json::json!([{ "hosts": ["a.example.com"], "secretName": "cert" }])).unwrap());
+            Arc::new(ingress)
+        };
+        let mut secret: k8s_openapi::api::core::v1::Secret =
+            serde_json::from_value(serde_json::json!({ "metadata": { "name": "cert", "namespace": "ns" } })).unwrap();
+        secret.data = Some(
+            [("tls.crt", TLS_CERT), ("tls.key", TLS_KEY)].iter().map(|(k, v)| (k.to_string(), k8s_openapi::ByteString(v.as_bytes().to_vec()))).collect(),
+        );
+        let classes = vec![ingress_class("ours", crate::ingress::DEFAULT_CONTROLLER_NAME, Some("b"))];
+        let snapshot = Snapshot::new(vec![with_tls("early", 1), with_tls("late", 2)], classes, vec![api_service()], vec![api_slice(&["10.0.0.1"])], vec![Arc::new(secret)]);
+        let report = run_with(&ctx, &[], &snapshot, &mut States::new(), Force::None).await;
+        for ingress in &report.ingress {
+            assert!(ingress.issues.iter().any(|issue| issue.reason == "Quarantined"), "{}: {:?}", ingress.source.name, ingress.issues);
+        }
     }
 
     #[tokio::test]

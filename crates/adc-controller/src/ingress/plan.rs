@@ -22,6 +22,8 @@ pub struct IngressInput {
     /// An ADC configuration document, not yet stamped with the selector labels.
     pub document: Value,
     pub issues: Vec<Issue>,
+    /// Every ssl the Ingress asks for, also those another Ingress keeps in its own document.
+    pub ssl_ids: Vec<String>,
 }
 
 pub struct IngressPlan {
@@ -81,7 +83,8 @@ pub fn plan(snapshot: &Snapshot, backends: &[Arc<ADCBackend>], controller: &str)
             continue;
         }
         let translated = translate(ingress, snapshot);
-        let input = IngressInput { source, reference, document: translated.document, issues: translated.issues };
+        let ssl_ids = translated.ssls.iter().filter_map(|ssl| ssl["id"].as_str().map(String::from)).collect();
+        let input = IngressInput { source, reference, document: translated.document, issues: translated.issues, ssl_ids };
         staged.entry(key).or_default().push((input, translated.ssls));
     }
 
@@ -214,5 +217,7 @@ mod tests {
         assert_eq!(inputs.iter().map(|i| i.source.name.as_str()).collect::<Vec<_>>(), vec!["early", "late"]);
         assert_eq!(inputs[0].document["ssls"].as_array().unwrap().len(), 1);
         assert!(inputs[1].document.get("ssls").is_none());
+        assert_eq!(inputs[0].ssl_ids.len(), 1);
+        assert_eq!(inputs[1].ssl_ids, inputs[0].ssl_ids, "the later Ingress still depends on the shared ssl");
     }
 }
