@@ -1,0 +1,90 @@
+# An Ingress served by the ADC controller: an IngressClass that points at the ADCBackend `gateway` of the
+# etcd trial gateway, a small web workload and an Ingress with a host, a path and TLS.
+# Apply install.yaml and apisix-etcd.yaml first. For the standalone trial gateway, change the namespace and name
+# of the ADCBackend in the IngressClass parameters to apisix-standalone and gateway.
+#
+# The TLS entry reads the Secret web-tls. Create it from your own certificate and key before or after applying:
+#   kubectl -n demo create secret tls web-tls --cert=tls.crt --key=tls.key
+# Until it exists the Ingress gets a Warning Event with reason SecretNotFound and is served without TLS.
+#
+# Check what the controller made of the Ingress:   kubectl -n demo describe ingress web
+#
+# Apply:   kubectl apply -f ingress.yaml
+# Remove:  kubectl delete -f ingress.yaml
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: nginxdemos/hello:plain-text
+          ports:
+            - name: http
+              containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: demo
+spec:
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Owned by this controller through spec.controller. The parameters name the ADCBackend that receives every
+# Ingress of this class. Another controller's IngressClass is never touched.
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: adc
+spec:
+  controller: adc.api7.ai/ingress-controller
+  parameters:
+    apiGroup: adc.api7.ai
+    kind: ADCBackend
+    name: gateway
+    scope: Namespace
+    namespace: apisix
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: demo
+spec:
+  ingressClassName: adc
+  tls:
+    - hosts: [web.example.com]
+      secretName: web-tls
+  rules:
+    - host: web.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  name: http

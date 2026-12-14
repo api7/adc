@@ -182,6 +182,114 @@ jobs:
           configs=$(curl -fsS -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs)
           ! grep -q '"name":"orphan"' <<< "$configs"
 
+      - name: An ingress is translated and a foreign one is not
+        run: |
+          kubectl apply -f - <<'YAML'
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: web
+          spec:
+            ports:
+              - name: http
+                port: 80
+          ---
+          apiVersion: discovery.k8s.io/v1
+          kind: EndpointSlice
+          metadata:
+            name: web-manual
+            labels:
+              kubernetes.io/service-name: web
+          addressType: IPv4
+          ports:
+            - name: http
+              port: 8080
+          endpoints:
+            - addresses: ["10.1.0.1"]
+            - addresses: ["10.1.0.2"]
+          ---
+          apiVersion: networking.k8s.io/v1
+          kind: IngressClass
+          metadata:
+            name: ours
+          spec:
+            controller: adc.api7.ai/ingress-controller
+            parameters:
+              apiGroup: adc.api7.ai
+              kind: ADCBackend
+              name: gateway
+              scope: Namespace
+              namespace: default
+          ---
+          apiVersion: networking.k8s.io/v1
+          kind: IngressClass
+          metadata:
+            name: theirs
+          spec:
+            controller: example.com/other-controller
+          ---
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: mine
+          spec:
+            ingressClassName: ours
+            rules:
+              - host: mine.example.com
+                http:
+                  paths:
+                    - path: /
+                      pathType: Prefix
+                      backend:
+                        service:
+                          name: web
+                          port:
+                            name: http
+          ---
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: foreign
+          spec:
+            ingressClassName: theirs
+            rules:
+              - host: foreign.example.com
+                http:
+                  paths:
+                    - path: /
+                      pathType: Prefix
+                      backend:
+                        service:
+                          name: web
+                          port:
+                            name: http
+          YAML
+          ok=
+          for _ in $(seq 1 30); do
+            configs=$(curl -fsS -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs)
+            if grep -q 'default_mine_web_80' <<< "$configs" && grep -q '10.1.0.1' <<< "$configs" && grep -q '10.1.0.2' <<< "$configs"; then ok=1; break; fi
+            sleep 2
+          done
+          test -n "$ok"
+          ! grep -q 'default_foreign_web_80' <<< "$configs"
+          for _ in $(seq 1 15); do
+            kubectl get events --field-selector involvedObject.name=mine,reason=Synced -o name | grep -q . && exit 0
+            sleep 2
+          done
+          exit 1
+
+      - name: Deleting every source empties the gateway
+        run: |
+          kubectl delete ingress mine foreign
+          kubectl delete adcconfig --all
+          for _ in $(seq 1 30); do
+            configs=$(curl -fsS -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs)
+            if ! grep -q -e 'default_mine_web_80' -e '"name":"smoke"' <<< "$configs"; then exit 0; fi
+            sleep 2
+          done
+          echo "$configs"
+          exit 1
+
       - name: Show the controller log
         if: always()
         run: cat controller.log || true

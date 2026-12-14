@@ -3,7 +3,7 @@
 #   kubectl apply -f https://raw.githubusercontent.com/api7/adc/main/crates/adc-controller/install.yaml
 #
 # Everything lives in the namespace adc-system, which is also where the leader election Lease is kept.
-# The controller can read Secrets nowhere until a Role grants it, see "RBAC" in crates/adc-controller/README.md.
+# The controller reads Ingresses, Services, EndpointSlices and Secrets in every namespace, see "RBAC" in crates/adc-controller/README.md.
 # The image tag follows main. Pin it to a release tag for anything that outlives a trial.
 ---
 apiVersion: v1
@@ -351,6 +351,18 @@ rules:
   - apiGroups: ["adc.api7.ai"]
     resources: ["adcconfigs/status", "adcbackends/status"]
     verbs: ["patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "ingressclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["services", "secrets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
