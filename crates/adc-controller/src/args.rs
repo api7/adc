@@ -80,6 +80,10 @@ pub struct RunArgs {
     /// interval of the periodic full sync
     #[arg(long, default_value = "10m", value_parser = parse_positive)]
     pub resync_interval: Duration,
+
+    /// controller name an IngressClass must carry for its Ingresses to be owned by this controller
+    #[arg(long, default_value = crate::ingress::DEFAULT_CONTROLLER_NAME)]
+    pub ingress_controller_name: String,
 }
 
 pub(crate) fn parse_timeout(raw: &str) -> Result<Duration, String> {

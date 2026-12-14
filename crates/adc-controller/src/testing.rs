@@ -259,3 +259,64 @@ impl TargetProvider for ScriptedTargets {
         Ok(Target { backend: scripted, kind, labels: managed_labels(&selector), selector })
     }
 }
+
+/// An `IngressClass`, pointing at the `ADCBackend` `ns/<backend>` when one is given.
+pub fn ingress_class(name: &str, controller: &str, backend: Option<&str>) -> std::sync::Arc<k8s_openapi::api::networking::v1::IngressClass> {
+    let mut spec = serde_json::json!({ "controller": controller });
+    if let Some(backend) = backend {
+        spec["parameters"] = serde_json::json!({
+            "apiGroup": "adc.api7.ai", "kind": "ADCBackend", "name": backend, "scope": "Namespace", "namespace": "ns",
+        });
+    }
+    std::sync::Arc::new(serde_json::from_value(serde_json::json!({ "metadata": { "name": name }, "spec": spec })).unwrap())
+}
+
+/// An Ingress in `ns` sending `/` to port 80 of the Service `api`.
+pub fn web_ingress(name: &str, class: &str, secs: i64) -> std::sync::Arc<k8s_openapi::api::networking::v1::Ingress> {
+    let created = k8s_openapi::jiff::Timestamp::from_second(secs).unwrap().to_string();
+    std::sync::Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "metadata": { "name": name, "namespace": "ns", "creationTimestamp": created, "generation": 1 },
+            "spec": {
+                "ingressClassName": class,
+                "rules": [{ "host": "a.example.com", "http": { "paths": [
+                    { "path": "/", "pathType": "Prefix", "backend": { "service": { "name": "api", "port": { "number": 80 } } } }
+                ] } }],
+            },
+        }))
+        .unwrap(),
+    )
+}
+
+pub fn api_service() -> std::sync::Arc<k8s_openapi::api::core::v1::Service> {
+    std::sync::Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "metadata": { "name": "api", "namespace": "ns" },
+            "spec": { "ports": [{ "name": "http", "port": 80 }] },
+        }))
+        .unwrap(),
+    )
+}
+
+/// The one EndpointSlice of the Service `api`.
+pub fn api_slice(addresses: &[&str]) -> std::sync::Arc<k8s_openapi::api::discovery::v1::EndpointSlice> {
+    let endpoints: Vec<_> = addresses.iter().map(|a| serde_json::json!({ "addresses": [a] })).collect();
+    std::sync::Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "metadata": { "name": "api-1", "namespace": "ns", "labels": { "kubernetes.io/service-name": "api" } },
+            "addressType": "IPv4",
+            "endpoints": endpoints,
+            "ports": [{ "name": "http", "port": 8080 }],
+        }))
+        .unwrap(),
+    )
+}
+
+/// A throwaway self-signed certificate for tests, with the names a.example.com and *.b.example.com.
+pub const TLS_CERT: &str = "-----BEGIN CERTIFICATE-----\nMIIBsjCCAVigAwIBAgIUN4ecJyrTQTgiCDYQDdA8WSk31powCgYIKoZIzj0EAwIw\nGDEWMBQGA1UEAwwNYS5leGFtcGxlLmNvbTAgFw0yNjEyMTQwNjI5MzNaGA8yMTI2\nMTEyMDA2MjkzM1owGDEWMBQGA1UEAwwNYS5leGFtcGxlLmNvbTBZMBMGByqGSM49\nAgEGCCqGSM49AwEHA0IABK7y6WM7DsDHvBhX2P9r7RloRwnwMEw5lPAM3+ku9Ow5\n44QuMybjUyP+u+TjFDm32XHssiyf/V6HmfCuOlo68xejfjB8MB0GA1UdDgQWBBTA\nBFcfJV/51WJmZAVsAFpIf3YMNDAfBgNVHSMEGDAWgBTABFcfJV/51WJmZAVsAFpI\nf3YMNDAPBgNVHRMBAf8EBTADAQH/MCkGA1UdEQQiMCCCDWEuZXhhbXBsZS5jb22C\nDyouYi5leGFtcGxlLmNvbTAKBggqhkjOPQQDAgNIADBFAiAc8C2Edh5qwLEGle60\nX1r1gIYx+2bPTaSrFi0JVVQe+wIhAIygv3IqCwSiXpIuKQ8K2i7M/cEse4SHbd1E\nAGH9tBCN\n-----END CERTIFICATE-----\n";
+/// The PKCS8 private key of TLS_CERT.
+pub const TLS_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLRgYIQ6ZWi9jL04w\nzrQtn0nuCoNJ3sPRumuDx6mZHrmhRANCAASu8uljOw7Ax7wYV9j/a+0ZaEcJ8DBM\nOZTwDN/pLvTsOeOELjMm41Mj/rvk4xQ5t9lx7LIsn/1eh5nwrjpaOvMX\n-----END PRIVATE KEY-----\n";
+/// The same key as TLS_KEY in SEC1 form.
+pub const TLS_KEY_SEC1: &str = "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIC0YGCEOmVovYy9OMM60LZ9J7gqDSd7D0bprg8epmR65oAoGCCqGSM49\nAwEHoUQDQgAErvLpYzsOwMe8GFfY/2vtGWhHCfAwTDmU8Azf6S707DnjhC4zJuNT\nI/675OMUObfZceyyLJ/9XoeZ8K46WjrzFw==\n-----END EC PRIVATE KEY-----\n";
+/// A valid key that does not belong to TLS_CERT.
+pub const TLS_OTHER_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgFWZ3E+UogSo+Q7sp\nsrx3T7g94lm9qyMd5Wpnq9aq8ZehRANCAARusnv4jAYqbBmavWxx6YQuOhTfAYyy\nsZPsVqmGQg2BzhKk0ADAoipBS+Zvyalh853UCWufLKqfxKYy3+yj56ZN\n-----END PRIVATE KEY-----\n";

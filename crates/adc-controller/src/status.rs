@@ -5,16 +5,18 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use crate::backends::BackendProblem;
 use crate::crd::{ADCBackendStatus, ADCConfigStatus};
 use crate::merge::{CrRef, MergeResult, RejectReason};
+#[cfg(test)]
+use crate::merge::SourceKind;
 use crate::sync::Outcome;
 
 /// With no accepted CR the merged configuration is empty. Pushing it would
 /// wipe every managed resource from the gateway, so the pass is skipped.
-pub fn should_skip_sync(merge: &MergeResult) -> bool {
-    merge.accepted.is_empty()
+pub fn should_skip_sync(merge: &MergeResult, inputs: usize) -> bool {
+    inputs > 0 && merge.accepted.is_empty()
 }
 
-fn same(a: &CrRef, b: &CrRef) -> bool {
-    a.namespace == b.namespace && a.name == b.name
+pub(crate) fn same(a: &CrRef, b: &CrRef) -> bool {
+    a.kind == b.kind && a.namespace == b.namespace && a.name == b.name
 }
 
 struct Draft {
@@ -225,7 +227,7 @@ mod tests {
     }
 
     fn cr(name: &str) -> CrRef {
-        CrRef { namespace: "ns".into(), name: name.into(), created: Some(at(1)), generation: 7 }
+        CrRef { kind: SourceKind::Config, namespace: "ns".into(), name: name.into(), created: Some(at(1)), generation: 7 }
     }
 
     fn key(id: &str) -> ResourceKey {
@@ -333,8 +335,13 @@ mod tests {
 
     #[test]
     fn empty_accepted_set_skips_sync() {
-        assert!(should_skip_sync(&MergeResult::default()));
-        assert!(!should_skip_sync(&accepted(&["a"])));
+        assert!(should_skip_sync(&MergeResult::default(), 1));
+        assert!(!should_skip_sync(&accepted(&["a"]), 1));
+    }
+
+    #[test]
+    fn no_inputs_at_all_is_an_empty_desired_state_and_is_pushed() {
+        assert!(!should_skip_sync(&MergeResult::default(), 0));
     }
 
     #[test]

@@ -65,3 +65,27 @@ fn install_manifest_carries_the_current_crds() {
         .collect();
     assert_eq!(installed, printed, "regenerate the CRDs in crates/adc-controller/install.yaml");
 }
+
+/// The controller reads every kind the Ingress translation depends on, and writes Events.
+#[test]
+fn install_manifest_grants_the_ingress_resources() {
+    let manifest = include_str!("../../adc-controller/install.yaml");
+    let role = manifest
+        .split("\n---\n")
+        .filter_map(|doc| adc_sdk::yaml::from_str::<serde_json::Value>(doc).ok())
+        .find(|doc| doc["kind"] == "ClusterRole" && doc["metadata"]["name"] == "adc-controller")
+        .expect("the controller ClusterRole");
+    let allows = |group: &str, resource: &str, verbs: &[&str]| {
+        role["rules"].as_array().unwrap().iter().any(|rule| {
+            let has = |field: &str, wanted: &str| rule[field].as_array().is_some_and(|items| items.iter().any(|item| item == wanted));
+            has("apiGroups", group) && has("resources", resource) && verbs.iter().all(|verb| has("verbs", verb))
+        })
+    };
+    let read = ["get", "list", "watch"];
+    assert!(allows("networking.k8s.io", "ingresses", &read));
+    assert!(allows("networking.k8s.io", "ingressclasses", &read));
+    assert!(allows("", "services", &read));
+    assert!(allows("", "secrets", &read));
+    assert!(allows("discovery.k8s.io", "endpointslices", &read));
+    assert!(allows("events.k8s.io", "events", &["create", "patch"]));
+}

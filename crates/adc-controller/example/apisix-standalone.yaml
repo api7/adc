@@ -119,31 +119,6 @@ type: Opaque
 stringData:
   token: adc-trial-admin-key-0123456789abcdef
 ---
-# Lets the controller read Secrets in this namespace, see "RBAC" in crates/adc-controller/README.md.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: adc-controller-secrets
-  namespace: apisix-standalone
-rules:
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: adc-controller-secrets
-  namespace: apisix-standalone
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: adc-controller-secrets
-subjects:
-  - kind: ServiceAccount
-    name: adc-controller
-    namespace: adc-system
----
 # The gateway the ADCConfig below is pushed to. servers takes several URLs for several gateway pods.
 apiVersion: adc.api7.ai/v1alpha1
 kind: ADCBackend

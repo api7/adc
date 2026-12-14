@@ -28,11 +28,15 @@ pub struct Plan {
     pub unresolved: Vec<(Arc<ADCConfig>, Unresolved)>,
 }
 
-/// A config only sees the backends of its own namespace.
+/// Every backend is a group. A config only sees the backends of its own namespace.
 pub fn plan(crs: &[Arc<ADCConfig>], backends: &[Arc<ADCBackend>]) -> Plan {
     let existing: HashSet<(String, String)> =
         backends.iter().map(|backend| (backend.namespace().unwrap_or_default(), backend.name_any())).collect();
     let mut plan = Plan { groups: BTreeMap::new(), unresolved: Vec::new() };
+    // A backend without sources still counts: the last source going away empties its gateway.
+    for backend in backends {
+        plan.groups.entry(GroupKey { namespace: backend.namespace().unwrap_or_default(), backend: backend.name_any() }).or_default();
+    }
     for cr in crs {
         let namespace = cr.namespace().unwrap_or_default();
         match &cr.spec.backend_ref {
@@ -90,7 +94,7 @@ mod tests {
     fn plan_ignores_a_backend_in_another_namespace() {
         let crs = [config("team-a", "a", Some("shared"))];
         let plan = plan(&crs, &[backend("team-b", "shared")]);
-        assert!(plan.groups.is_empty());
+        assert!(plan.groups.values().all(Vec::is_empty));
         assert_eq!(plan.unresolved.len(), 1);
         assert!(matches!(plan.unresolved[0].1, Unresolved::NotFound));
     }
@@ -99,13 +103,13 @@ mod tests {
     fn plan_marks_a_config_without_a_reference() {
         let crs = [config("ns", "a", None)];
         let plan = plan(&crs, &[backend("ns", "one")]);
-        assert!(plan.groups.is_empty());
+        assert!(plan.groups.values().all(Vec::is_empty));
         assert!(matches!(plan.unresolved[0].1, Unresolved::NoBackendRef));
     }
 
     #[test]
-    fn plan_keeps_a_group_for_a_backend_nobody_references_out_of_the_result() {
+    fn plan_keeps_an_empty_group_for_a_backend_nobody_references() {
         let plan = plan(&[], &[backend("ns", "idle")]);
-        assert!(plan.groups.is_empty());
+        assert!(plan.groups[&key("ns", "idle")].is_empty());
     }
 }
