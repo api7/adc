@@ -80,7 +80,8 @@ fn resolve(namespace: &str, at: &str, backend: &IngressBackend, snapshot: &Snaps
         return Some(Resolved { service: target.name.clone(), port: label, nodes: Vec::new(), scheme: "http" });
     };
     let ports = service.spec.as_ref().and_then(|spec| spec.ports.as_deref()).unwrap_or_default();
-    let found: Option<&ServicePort> = ports.iter().find(|port| match (number, &name) {
+    // An HTTP backend is always a TCP port, an omitted protocol means TCP.
+    let found: Option<&ServicePort> = ports.iter().filter(|port| port.protocol.as_deref().is_none_or(|p| p == "TCP")).find(|port| match (number, &name) {
         (Some(n), _) => port.port == n,
         (None, Some(name)) => port.name.as_deref() == Some(name.as_str()),
         (None, None) => false,
@@ -572,6 +573,39 @@ mod tests {
         }
         let w = one_path("/a:b", "Exact");
         assert!(translate(&w.ingress, &w.snapshot).issues.is_empty());
+    }
+
+    #[test]
+    fn a_numeric_port_selects_the_tcp_entry_even_when_a_udp_entry_comes_first() {
+        let udp_first = service("api", json!({ "ports": [
+            { "name": "dns", "port": 80, "protocol": "UDP" },
+            { "name": "http", "port": 80, "protocol": "TCP" },
+        ] }));
+        let slice = json!({
+            "metadata": { "name": "api-1", "namespace": "ns", "labels": { "kubernetes.io/service-name": "api" } },
+            "addressType": "IPv4",
+            "endpoints": [{ "addresses": ["10.0.0.1"] }],
+            "ports": [{ "name": "dns", "port": 5353, "protocol": "UDP" }, { "name": "http", "port": 8080, "protocol": "TCP" }],
+        });
+        let w = world(
+            json!({ "rules": [rule(None, vec![path("/", "Prefix", backend("api", json!({ "number": 80 })))])] }),
+            vec![udp_first],
+            vec![slice],
+        );
+        let t = translate(&w.ingress, &w.snapshot);
+        assert!(t.issues.is_empty(), "{:?}", t.issues);
+        assert_eq!(services(&t)[0]["upstream"]["nodes"][0]["port"], 8080);
+    }
+
+    #[test]
+    fn a_port_that_only_exists_as_udp_is_not_found() {
+        let udp = service("api", json!({ "ports": [{ "name": "dns", "port": 53, "protocol": "UDP" }] }));
+        for port in [json!({ "number": 53 }), json!({ "name": "dns" })] {
+            let w = world(json!({ "rules": [rule(None, vec![path("/", "Prefix", backend("api", port))])] }), vec![udp.clone()], vec![]);
+            let t = translate(&w.ingress, &w.snapshot);
+            assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["PortNotFound"]);
+            assert!(services(&t).is_empty());
+        }
     }
 
     #[test]
