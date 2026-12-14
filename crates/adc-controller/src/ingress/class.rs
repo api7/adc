@@ -19,7 +19,7 @@ pub enum Ownership {
 /// Only an Ingress that names a class of this controller, or names none while
 /// this controller owns the default class, is mine.
 pub fn ownership(ingress: &Ingress, classes: &[Arc<IngressClass>], controller: &str) -> Ownership {
-    let owned = |class: &&Arc<IngressClass>| class.spec.as_ref().and_then(|spec| spec.controller.as_deref()) == Some(controller);
+    let owned = |class: &&Arc<IngressClass>| is_owned(class, controller);
     let named = ingress
         .spec
         .as_ref()
@@ -27,22 +27,26 @@ pub fn ownership(ingress: &Ingress, classes: &[Arc<IngressClass>], controller: &
         .or_else(|| ingress.metadata.annotations.as_ref()?.get(LEGACY_CLASS_ANNOTATION).cloned());
     let found = match named {
         Some(name) => classes.iter().filter(owned).find(|class| class.metadata.name.as_deref() == Some(name.as_str())),
-        None => {
-            let is_default = |class: &&Arc<IngressClass>| {
-                class.metadata.annotations.as_ref().and_then(|a| a.get(DEFAULT_CLASS_ANNOTATION)).is_some_and(|v| v == "true")
-            };
-            let mut defaults: Vec<&Arc<IngressClass>> = classes.iter().filter(owned).filter(is_default).collect();
-            defaults.sort_by(|a, b| a.metadata.name.cmp(&b.metadata.name));
-            if defaults.len() > 1 {
-                tracing::warn!(count = defaults.len(), "several default IngressClasses belong to this controller, using the first by name");
-            }
-            defaults.into_iter().next()
-        }
+        None => default_classes(classes, controller).into_iter().next(),
     };
     match found {
         Some(class) => Ownership::Mine(class.clone()),
         None => Ownership::NotMine,
     }
+}
+
+fn is_owned(class: &Arc<IngressClass>, controller: &str) -> bool {
+    class.spec.as_ref().and_then(|spec| spec.controller.as_deref()) == Some(controller)
+}
+
+/// The default classes of this controller, the first by name first.
+pub fn default_classes<'a>(classes: &'a [Arc<IngressClass>], controller: &str) -> Vec<&'a Arc<IngressClass>> {
+    let is_default = |class: &Arc<IngressClass>| {
+        class.metadata.annotations.as_ref().and_then(|a| a.get(DEFAULT_CLASS_ANNOTATION)).is_some_and(|v| v == "true")
+    };
+    let mut defaults: Vec<&Arc<IngressClass>> = classes.iter().filter(|class| is_owned(class, controller) && is_default(class)).collect();
+    defaults.sort_by(|a, b| a.metadata.name.cmp(&b.metadata.name));
+    defaults
 }
 
 /// The `ADCBackend` an `IngressClass` points at through `spec.parameters`.

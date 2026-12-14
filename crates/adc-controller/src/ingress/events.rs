@@ -33,6 +33,11 @@ impl Tracker {
         Self::default()
     }
 
+    /// Forgets everything, so every Ingress reports again. Used when Events may have been lost.
+    pub fn reset(&mut self) {
+        self.last.clear();
+    }
+
     /// Events for what is new in `reports`. An Ingress missing from `reports` is forgotten.
     pub fn changed(&mut self, reports: &[IngressReport]) -> Vec<Emit> {
         let mut emits = Vec::new();
@@ -112,6 +117,14 @@ mod tests {
         let mut tracker = Tracker::new();
         assert_eq!(tracker.changed(&[report("web", &[], true)]).len(), 1);
         assert!(tracker.changed(&[report("web", &[], true)]).is_empty());
+    }
+
+    #[test]
+    fn reset_makes_every_ingress_emit_again() {
+        let mut tracker = Tracker::new();
+        assert_eq!(tracker.changed(&[report("web", &[("PortNotFound", "no port")], true)]).len(), 1);
+        tracker.reset();
+        assert_eq!(tracker.changed(&[report("web", &[("PortNotFound", "no port")], true)]).len(), 1);
     }
 
     #[test]

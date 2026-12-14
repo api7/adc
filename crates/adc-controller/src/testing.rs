@@ -311,3 +311,19 @@ pub fn api_slice(addresses: &[&str]) -> std::sync::Arc<k8s_openapi::api::discove
         .unwrap(),
     )
 }
+
+pub const TLS_CERT: &str = "-----BEGIN CERTIFICATE-----
+MIIBpzCCAUygAwIBAgIUAvFhaDI1J8t7ifhcgoPYH6i0CvswCgYIKoZIzj0EAwIw
+EjEQMA4GA1UEAwwHZml4dHVyZTAgFw0yNjEyMTQwMzAzNTdaGA8yMTI2MTEyMDAz
+MDM1N1owEjEQMA4GA1UEAwwHZml4dHVyZTBZMBMGByqGSM49AgEGCCqGSM49AwEH
+A0IABM3VT7U6XK4nePloiDRooLZ2msGFlb3hf/USDBRoi2kIV/d8n2iiEOEuMKcQ
+ehLIq/kaT0EahAItvOoAGM0s62yjfjB8MB0GA1UdDgQWBBQIz1cb6PzbB5x7p82o
+qW28wUPTYzAfBgNVHSMEGDAWgBQIz1cb6PzbB5x7p82oqW28wUPTYzAPBgNVHRMB
+Af8EBTADAQH/MCkGA1UdEQQiMCCCDWEuZXhhbXBsZS5jb22CDyouYi5leGFtcGxl
+LmNvbTAKBggqhkjOPQQDAgNJADBGAiEA8Obb1H4Y5mzoctAcWSKE0HvbCUMng/bs
+jrrRODahhmACIQD069qonAqCFHBqlMbjCLqhaVfvC+EFG6hySo+p9L/W0g==
+-----END CERTIFICATE-----
+";
+
+/// Shaped like a private key, long enough for the schema. It is not a real key.
+pub const TLS_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgabcdefghijklmnop\n-----END PRIVATE KEY-----\n";

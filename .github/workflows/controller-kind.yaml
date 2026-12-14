@@ -194,6 +194,14 @@ jobs:
               - name: http
                 port: 80
           ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: empty
+          spec:
+            ports:
+              - port: 80
+          ---
           apiVersion: discovery.k8s.io/v1
           kind: EndpointSlice
           metadata:
@@ -245,6 +253,13 @@ jobs:
                           name: web
                           port:
                             name: http
+                    - path: /empty
+                      pathType: Prefix
+                      backend:
+                        service:
+                          name: empty
+                          port:
+                            number: 80
           ---
           apiVersion: networking.k8s.io/v1
           kind: Ingress
@@ -267,11 +282,11 @@ jobs:
           ok=
           for _ in $(seq 1 30); do
             configs=$(curl -fsS -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs)
-            if grep -q 'default_mine_web_80' <<< "$configs" && grep -q '10.1.0.1' <<< "$configs" && grep -q '10.1.0.2' <<< "$configs"; then ok=1; break; fi
+            if grep -q 'default_mine_web_http' <<< "$configs" && grep -q 'default_mine_empty_80' <<< "$configs" && grep -q '10.1.0.1' <<< "$configs" && grep -q '10.1.0.2' <<< "$configs"; then ok=1; break; fi
             sleep 2
           done
           test -n "$ok"
-          ! grep -q 'default_foreign_web_80' <<< "$configs"
+          ! grep -q 'default_foreign' <<< "$configs"
           for _ in $(seq 1 15); do
             kubectl get events --field-selector involvedObject.name=mine,reason=Synced -o name | grep -q . && exit 0
             sleep 2
@@ -284,7 +299,7 @@ jobs:
           kubectl delete adcconfig --all
           for _ in $(seq 1 30); do
             configs=$(curl -fsS -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs)
-            if ! grep -q -e 'default_mine_web_80' -e '"name":"smoke"' <<< "$configs"; then exit 0; fi
+            if ! grep -q -e 'default_mine' -e '"name":"smoke"' <<< "$configs"; then exit 0; fi
             sleep 2
           done
           echo "$configs"

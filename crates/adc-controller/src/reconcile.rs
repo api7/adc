@@ -1,6 +1,6 @@
-//! The controller loop: watch every `ADCConfig` and `ADCBackend`, group the
-//! configs by backend, merge and push each group on its own, and write back
-//! the status of everything.
+//! The controller loop: watch the `ADCConfig`, `ADCBackend`, Ingress and related resources, group the
+//! configs and Ingresses by backend, merge and push each group on its own, and write back the status
+//! of the configs and backends and the Events of the Ingresses.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -140,21 +140,23 @@ async fn sync_group(
         accepted = merged.accepted.len(),
         rejected = merged.rejected.len(),
         conflicts = merged.conflicts.len(),
-        "merged the ADCConfig resources"
+        "merged the sources of the backend"
     );
     for rejection in &merged.rejected {
         if let merge::RejectReason::InvalidConfig(message) = &rejection.reason {
-            tracing::warn!("ADCConfig {}/{} not accepted: {message}", rejection.cr.namespace, rejection.cr.name);
+            tracing::warn!("{} {}/{} not accepted: {message}", rejection.cr.kind.label(), rejection.cr.namespace, rejection.cr.name);
         }
     }
     for conflict in &merged.conflicts {
         if let merge::RejectReason::Conflict { key, with } = &conflict.reason {
             tracing::warn!(
-                "{:?} {} left out of ADCConfig {}/{}: its id is already owned by {}/{}",
+                "{:?} {} left out of {} {}/{}: its id is already owned by {} {}/{}",
                 key.resource_type,
                 key.id,
+                conflict.cr.kind.label(),
                 conflict.cr.namespace,
                 conflict.cr.name,
+                with.kind.label(),
                 with.namespace,
                 with.name
             );
@@ -183,7 +185,7 @@ async fn sync_group(
 
     let mut pushed = false;
     let outcome = if status::should_skip_sync(&merged, input_count) {
-        tracing::info!(backend = %format!("{}/{}", key.namespace, key.backend), "no ADCConfig was accepted, leaving the gateway untouched");
+        tracing::info!(backend = %format!("{}/{}", key.namespace, key.backend), "no source was accepted, leaving the gateway untouched");
         None
     } else {
         let hash = digest(&merged.merged);
@@ -481,8 +483,8 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
     tracing::info!(identity = %identity, "joined the leader election, waiting for the lease");
 
     let notify = Arc::new(Notify::new());
-    let (config_store, config_task) = watch::spawn(Api::<ADCConfig>::all(client.clone()), notify.clone(), "ADCConfig", watch::keep);
-    let (backend_store, backend_task) = watch::spawn(Api::<ADCBackend>::all(client.clone()), notify.clone(), "ADCBackend", watch::keep);
+    let (config_store, config_task) = watch::spawn(Api::<ADCConfig>::all(client.clone()), notify.clone(), "ADCConfig", watch::keep, watch::always());
+    let (backend_store, backend_task) = watch::spawn(Api::<ADCBackend>::all(client.clone()), notify.clone(), "ADCBackend", watch::keep, watch::always());
     let (ingress_stores, ingress_tasks) = watch::start(&client, &notify).await?;
     config_store.wait_until_ready().await.map_err(|error| ControllerError::msg(error.to_string()))?;
     backend_store.wait_until_ready().await.map_err(|error| ControllerError::msg(error.to_string()))?;
@@ -515,6 +517,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
         let mut reason = "pending change";
         if !was_leader {
             was_leader = true;
+            tracker.reset();
             pending = true;
             force = Force::All;
             reason = "became the leader";
@@ -586,6 +589,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
                 }
                 for emit in tracker.changed(&report.ingress) {
                     if fence.check().is_err() {
+                        tracker.reset();
                         break;
                     }
                     ingress::events::publish(&recorder, &emit).await;
@@ -731,7 +735,7 @@ mod tests {
         let (logs, _guard) = capture_logs();
         let (_backend, ctx) = setup(Scripted::new(), BackendType::Apisix);
         run_b(&ctx, &[make("broken", 1, "services: [")], &mut States::new(), Force::None).await;
-        assert!(logs.text().contains("no ADCConfig was accepted"), "{}", logs.text());
+        assert!(logs.text().contains("no source was accepted"), "{}", logs.text());
     }
 
     #[tokio::test]
@@ -1106,6 +1110,16 @@ mod tests {
         assert_eq!(report.ingress.len(), 1);
         assert_eq!(report.ingress[0].source.kind, SourceKind::Ingress);
         assert!(report.ingress[0].issues.iter().any(|issue| issue.reason == "Conflict"));
+    }
+
+    #[tokio::test]
+    async fn a_conflict_log_names_the_kind_of_each_source() {
+        let (logs, _guard) = capture_logs();
+        let (_backend, ctx) = setup(Scripted::new(), BackendType::Apisix);
+        let snapshot = cluster(vec![web_ingress("web", "ours", 2)], &["10.0.0.1"]);
+        run_with(&ctx, &[make("cfg", 1, &service_yaml(&[WEB_SERVICE]))], &snapshot, &mut States::new(), Force::None).await;
+        let text = logs.text();
+        assert!(text.contains("left out of Ingress ns/web") && text.contains("owned by ADCConfig ns/cfg"), "{text}");
     }
 
     #[tokio::test]

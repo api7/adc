@@ -7,7 +7,7 @@ use k8s_openapi::api::core::v1::ObjectReference;
 use k8s_openapi::api::networking::v1::Ingress;
 use serde_json::Value;
 
-use super::class::{Ownership, backend_of, ownership};
+use super::class::{Ownership, backend_of, default_classes, ownership};
 use super::snapshot::Snapshot;
 use super::translate::translate;
 use super::{IngressReport, Issue};
@@ -57,6 +57,10 @@ pub fn plan(snapshot: &Snapshot, backends: &[Arc<ADCBackend>], controller: &str)
         .iter()
         .map(|backend| GroupKey { namespace: backend.metadata.namespace.clone().unwrap_or_default(), backend: backend.metadata.name.clone().unwrap_or_default() })
         .collect();
+    let defaults = default_classes(snapshot.classes(), controller).len();
+    if defaults > 1 {
+        tracing::warn!(count = defaults, "several default IngressClasses belong to this controller, using the first by name");
+    }
     let mut staged: BTreeMap<GroupKey, Vec<(IngressInput, Vec<Value>)>> = BTreeMap::new();
     let mut unresolved = Vec::new();
     for ingress in snapshot.ingresses() {
@@ -131,6 +135,24 @@ mod tests {
     }
 
     #[test]
+    fn several_default_classes_warn_once_per_pass_however_many_ingresses_have_no_class() {
+        let (logs, _guard) = capture_logs();
+        let default = |name: &str| {
+            let mut class = (*ingress_class(name, OURS, Some("b"))).clone();
+            class.metadata.annotations = Some([("ingressclass.kubernetes.io/is-default-class".to_string(), "true".to_string())].into());
+            Arc::new(class)
+        };
+        let classless = |name: &str| {
+            let mut ingress = (*web_ingress(name, "ignored", 1)).clone();
+            ingress.spec.as_mut().unwrap().ingress_class_name = None;
+            Arc::new(ingress)
+        };
+        let snapshot = snapshot(vec![classless("a"), classless("b"), classless("c")], vec![default("one"), default("two")]);
+        plan(&snapshot, &[backend("ns", "b")], OURS);
+        assert_eq!(logs.text().matches("several default IngressClasses").count(), 1, "{}", logs.text());
+    }
+
+    #[test]
     fn an_owned_ingress_is_grouped_under_its_class_backend() {
         let classes = vec![ingress_class("ours", OURS, Some("b"))];
         let plan = plan(&snapshot(vec![web_ingress("web", "ours", 1)], classes), &[backend("ns", "b")], OURS);
@@ -181,7 +203,7 @@ mod tests {
             let mut secret: k8s_openapi::api::core::v1::Secret =
                 serde_json::from_value(json!({ "metadata": { "name": "cert", "namespace": "ns" } })).unwrap();
             secret.data = Some(
-                [("tls.crt", "CRT"), ("tls.key", "KEY")].iter().map(|(k, v)| (k.to_string(), k8s_openapi::ByteString(v.as_bytes().to_vec()))).collect(),
+                [("tls.crt", TLS_CERT), ("tls.key", TLS_KEY)].iter().map(|(k, v)| (k.to_string(), k8s_openapi::ByteString(v.as_bytes().to_vec()))).collect(),
             );
             Arc::new(secret)
         };

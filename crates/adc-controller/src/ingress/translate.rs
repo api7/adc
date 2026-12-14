@@ -27,15 +27,26 @@ pub(crate) enum PathKind {
     Default,
 }
 
-/// Exact beats a longer prefix, which beats a shorter prefix, which beats the
-/// default backend. A route with a host beats one without on the same path.
-pub(crate) fn route_priority(kind: PathKind, path_len: usize, has_host: bool) -> i64 {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HostKind {
+    None,
+    Wildcard,
+    Exact,
+}
+
+/// Exact beats a longer prefix, which beats a shorter prefix, which beats the default backend.
+/// On the same path an exact host beats a wildcard host, which beats no host.
+pub(crate) fn route_priority(kind: PathKind, path_len: usize, host: HostKind) -> i64 {
     let base = match kind {
         PathKind::Default => 0,
         PathKind::Prefix => 1 + path_len as i64,
         PathKind::Exact => 100_000 + path_len as i64,
     };
-    base + if has_host { 1_000_000 } else { 0 }
+    base + match host {
+        HostKind::None => 0,
+        HostKind::Wildcard => 1_000_000,
+        HostKind::Exact => 2_000_000,
+    }
 }
 
 /// An upstream and the routes that lead to it.
@@ -54,10 +65,10 @@ struct Resolved {
 }
 
 /// Looks up the Service and port a backend names. `None` means the path is skipped.
-fn resolve(namespace: &str, backend: &IngressBackend, snapshot: &Snapshot, issues: &mut Vec<Issue>) -> Option<Resolved> {
+fn resolve(namespace: &str, at: &str, backend: &IngressBackend, snapshot: &Snapshot, issues: &mut Vec<Issue>) -> Option<Resolved> {
     let Some(target) = &backend.service else {
         let why = if backend.resource.is_some() { "UnsupportedBackend" } else { "InvalidBackend" };
-        issues.push(Issue::new(why, "only a Service can be the backend of a path"));
+        issues.push(Issue::new(why, format!("{at}: only a Service can be the backend of a path")));
         return None;
     };
     let wanted = target.port.as_ref();
@@ -75,7 +86,7 @@ fn resolve(namespace: &str, backend: &IngressBackend, snapshot: &Snapshot, issue
         (None, None) => false,
     });
     let Some(port) = found else {
-        issues.push(Issue::new("PortNotFound", format!("Service {namespace}/{} has no port {label}", target.name)));
+        issues.push(Issue::new("PortNotFound", format!("{at}: Service {namespace}/{} has no port {label}", target.name)));
         return None;
     };
     let external = service.spec.as_ref().and_then(|spec| spec.type_.as_deref()) == Some("ExternalName");
@@ -87,7 +98,16 @@ fn resolve(namespace: &str, backend: &IngressBackend, snapshot: &Snapshot, issue
     } else {
         nodes(service, port, snapshot.slices(namespace, &target.name))
     };
-    Some(Resolved { service: target.name.clone(), port: port.port.to_string(), nodes, scheme: scheme_of(port) })
+    Some(Resolved { service: target.name.clone(), port: label, nodes, scheme: scheme_of(port) })
+}
+
+/// Gateway names stay under their length limit. A long name keeps its start and gets a hash of the whole.
+fn bounded(name: String) -> String {
+    if name.len() <= 200 {
+        return name;
+    }
+    let head: String = name.chars().take(150).collect();
+    format!("{head}_{}", &value_hash(&json!(name))[..16])
 }
 
 fn uris(kind: PathKind, path: &str) -> Vec<String> {
@@ -101,25 +121,33 @@ fn uris(kind: PathKind, path: &str) -> Vec<String> {
     }
 }
 
-/// DNS names in the subject alternative names of the first certificate of a PEM.
-fn san_names(pem: &str) -> Option<Vec<String>> {
+/// The DNS names in the subject alternative names of the first certificate of a PEM, or `None` when it
+/// is not a readable certificate.
+fn certificate_names(pem: &str) -> Option<Vec<String>> {
     use x509_parser::extensions::GeneralName;
     let (_, block) = x509_parser::pem::parse_x509_pem(pem.as_bytes()).ok()?;
     let certificate = block.parse_x509().ok()?;
-    let san = certificate.subject_alternative_name().ok()??;
-    let names: Vec<String> = san
-        .value
-        .general_names
-        .iter()
-        .filter_map(|name| match name {
-            GeneralName::DNSName(dns) => Some((*dns).to_string()),
-            _ => None,
-        })
-        .collect();
-    (!names.is_empty()).then_some(names)
+    let names = match certificate.subject_alternative_name() {
+        Ok(Some(san)) => san
+            .value
+            .general_names
+            .iter()
+            .filter_map(|name| match name {
+                GeneralName::DNSName(dns) => Some((*dns).to_string()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some(names)
 }
 
-/// One SSL for one `spec.tls` entry, with only the hosts that entry names.
+fn looks_like_private_key(pem: &str) -> bool {
+    pem.trim_start().starts_with("-----BEGIN ") && pem.contains("PRIVATE KEY-----")
+}
+
+/// One SSL for one `spec.tls` entry, with only the hosts that entry names. The SSL has to pass the lint
+/// that every merged document goes through, so a bad Secret costs the entry and never the whole Ingress.
 fn tls_entry(namespace: &str, entry: &IngressTLS, snapshot: &Snapshot, issues: &mut Vec<Issue>) -> Option<Value> {
     let Some(secret_name) = entry.secret_name.as_deref().filter(|name| !name.is_empty()) else {
         issues.push(Issue::new("SecretNotFound", "a tls entry without secretName has no certificate to serve"));
@@ -137,21 +165,37 @@ fn tls_entry(namespace: &str, entry: &IngressTLS, snapshot: &Snapshot, issues: &
         issues.push(Issue::new("SecretInvalid", format!("Secret {namespace}/{secret_name} needs readable tls.crt and tls.key")));
         return None;
     };
+    let Some(names) = certificate_names(&certificate) else {
+        issues.push(Issue::new("CertificateUnreadable", format!("tls.crt of Secret {namespace}/{secret_name} is not a PEM certificate")));
+        return None;
+    };
+    if !looks_like_private_key(&key) {
+        issues.push(Issue::new("SecretInvalid", format!("tls.key of Secret {namespace}/{secret_name} is not a PEM private key")));
+        return None;
+    }
     let mut hosts: Vec<String> = entry.hosts.clone().unwrap_or_default().into_iter().filter(|host| !host.is_empty()).collect();
     if hosts.is_empty() {
-        match san_names(&certificate) {
-            Some(names) => hosts = names,
-            None => {
-                let why = format!("the certificate in Secret {namespace}/{secret_name} has no DNS names to serve and the tls entry lists no hosts");
-                issues.push(Issue::new("CertificateUnreadable", why));
-                return None;
-            }
+        if names.is_empty() {
+            let why = format!("the certificate in Secret {namespace}/{secret_name} has no DNS names to serve and the tls entry lists no hosts");
+            issues.push(Issue::new("CertificateUnreadable", why));
+            return None;
         }
+        hosts = names;
     }
     hosts.sort();
     hosts.dedup();
     let id = format!("ing-{}", value_hash(&json!([namespace, secret_name, hosts])));
-    Some(json!({ "id": id, "snis": hosts, "certificates": [{ "certificate": certificate, "key": key }] }))
+    let ssl = json!({ "id": id, "snis": hosts, "certificates": [{ "certificate": certificate, "key": key }] });
+    let alone = serde_json::from_value::<adc_sdk::resources::Configuration>(json!({ "ssls": [ssl.clone()] }));
+    let problems: Vec<String> = match &alone {
+        Ok(config) => adc_sdk::lint::lint(config).iter().map(ToString::to_string).collect(),
+        Err(error) => vec![error.to_string()],
+    };
+    if !problems.is_empty() {
+        issues.push(Issue::new("SecretInvalid", format!("Secret {namespace}/{secret_name} cannot serve as an ssl: {}", problems.join("; "))));
+        return None;
+    }
+    Some(ssl)
 }
 
 pub fn translate(ingress: &Ingress, snapshot: &Snapshot) -> Translated {
@@ -161,13 +205,19 @@ pub fn translate(ingress: &Ingress, snapshot: &Snapshot) -> Translated {
     let mut services: BTreeMap<(String, String), ServiceDoc> = BTreeMap::new();
 
     let mut add = |host: Option<&str>, path: &str, path_type: &str, kind: PathKind, backend: &IngressBackend, issues: &mut Vec<Issue>| {
-        let Some(resolved) = resolve(&namespace, backend, snapshot, issues) else { return };
-        let service_name = format!("{namespace}_{name}_{}_{}", resolved.service, resolved.port);
+        let at = if kind == PathKind::Default { "the default backend".to_string() } else { format!("host {} path {path}", host.unwrap_or("*")) };
+        let Some(resolved) = resolve(&namespace, &at, backend, snapshot, issues) else { return };
+        let service_name = bounded(format!("{namespace}_{name}_{}_{}", resolved.service, resolved.port));
         let route_name = format!("{service_name}_{}", &value_hash(&json!([host, path, path_type]))[..8]);
+        let host_kind = match host {
+            None => HostKind::None,
+            Some(host) if host.starts_with('*') => HostKind::Wildcard,
+            Some(_) => HostKind::Exact,
+        };
         let mut route = json!({
             "name": route_name,
             "uris": uris(kind, path),
-            "priority": route_priority(kind, path.trim_end_matches('/').len(), host.is_some()),
+            "priority": route_priority(kind, path.trim_end_matches('/').len(), host_kind),
         });
         if let Some(host) = host {
             route["hosts"] = json!([host]);
@@ -189,6 +239,10 @@ pub fn translate(ingress: &Ingress, snapshot: &Snapshot) -> Translated {
             let path_value = given.unwrap_or("/");
             if !path_value.starts_with('/') {
                 issues.push(Issue::new("InvalidPath", format!("path {path_value:?} does not start with a slash")));
+                continue;
+            }
+            if path_value.contains('*') || path_value.split('/').any(|segment| segment.starts_with(':')) {
+                issues.push(Issue::new("InvalidPath", format!("path {path_value:?} holds a character the gateway reads as a pattern")));
                 continue;
             }
             let kind = if path.path_type == "Exact" { PathKind::Exact } else { PathKind::Prefix };
@@ -373,7 +427,7 @@ mod tests {
         let one = world(spec.clone(), vec![http_service("api")], vec![slice_of("api", &["10.0.0.1"])]);
         let two = world(spec, vec![http_service("api")], vec![slice_of("api", &["10.0.0.2", "10.0.0.3"])]);
         let (a, b) = (translate(&one.ingress, &one.snapshot), translate(&two.ingress, &two.snapshot));
-        assert_eq!(services(&a)[0]["name"], "ns_web_api_80");
+        assert_eq!(services(&a)[0]["name"], "ns_web_api_http");
         assert_eq!(services(&a)[0]["name"], services(&b)[0]["name"]);
         assert_eq!(routes(&services(&a)[0])[0]["name"], routes(&services(&b)[0])[0]["name"]);
     }
@@ -395,17 +449,38 @@ mod tests {
 
     #[test]
     fn priority_orders_exact_then_longer_prefix_then_shorter_then_default() {
-        let exact = route_priority(PathKind::Exact, 4, false);
-        let long = route_priority(PathKind::Prefix, 10, false);
-        let short = route_priority(PathKind::Prefix, 2, false);
-        let default = route_priority(PathKind::Default, 0, false);
+        let exact = route_priority(PathKind::Exact, 4, HostKind::None);
+        let long = route_priority(PathKind::Prefix, 10, HostKind::None);
+        let short = route_priority(PathKind::Prefix, 2, HostKind::None);
+        let default = route_priority(PathKind::Default, 0, HostKind::None);
         assert!(exact > long && long > short && short > default);
     }
 
     #[test]
     fn a_host_specific_route_beats_a_host_less_one_on_the_same_path() {
-        assert!(route_priority(PathKind::Prefix, 3, true) > route_priority(PathKind::Prefix, 3, false));
-        assert!(route_priority(PathKind::Exact, 3, true) > route_priority(PathKind::Exact, 3, false));
+        assert!(route_priority(PathKind::Prefix, 3, HostKind::Exact) > route_priority(PathKind::Prefix, 3, HostKind::None));
+        assert!(route_priority(PathKind::Exact, 3, HostKind::Wildcard) > route_priority(PathKind::Exact, 3, HostKind::None));
+    }
+
+    #[test]
+    fn an_exact_host_beats_a_wildcard_host_on_the_same_path() {
+        assert!(route_priority(PathKind::Prefix, 3, HostKind::Exact) > route_priority(PathKind::Prefix, 3, HostKind::Wildcard));
+    }
+
+    #[test]
+    fn a_wildcard_host_gets_the_wildcard_priority() {
+        let w = world(
+            json!({ "rules": [
+                rule(Some("*.example.com"), vec![path("/", "Prefix", backend("api", json!({ "name": "http" })))]),
+                rule(Some("a.example.com"), vec![path("/", "Prefix", backend("api", json!({ "name": "http" })))]),
+            ] }),
+            vec![http_service("api")],
+            vec![],
+        );
+        let t = translate(&w.ingress, &w.snapshot);
+        let all = routes(&services(&t)[0]);
+        let priority = |host: &str| all.iter().find(|r| r["hosts"] == json!([host])).unwrap()["priority"].as_i64().unwrap();
+        assert!(priority("a.example.com") > priority("*.example.com"));
     }
 
     #[test]
@@ -417,7 +492,7 @@ mod tests {
         );
         let t = translate(&w.ingress, &w.snapshot);
         assert_eq!(services(&t)[0]["upstream"]["nodes"][0]["port"], 8081);
-        assert_eq!(services(&t)[0]["name"], "ns_web_api_81");
+        assert_eq!(services(&t)[0]["name"], "ns_web_api_other");
     }
 
     #[test]
@@ -486,6 +561,62 @@ mod tests {
     }
 
     #[test]
+    fn paths_the_gateway_would_read_as_patterns_are_skipped() {
+        for bad in ["/a*", "/*", "/users/:id", "/:id"] {
+            for path_type in ["Exact", "Prefix"] {
+                let w = one_path(bad, path_type);
+                let t = translate(&w.ingress, &w.snapshot);
+                assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["InvalidPath"], "{path_type} {bad}");
+                assert!(services(&t).is_empty(), "{path_type} {bad}");
+            }
+        }
+        let w = one_path("/a:b", "Exact");
+        assert!(translate(&w.ingress, &w.snapshot).issues.is_empty());
+    }
+
+    #[test]
+    fn the_service_name_does_not_change_when_the_service_appears() {
+        let spec = json!({ "rules": [rule(None, vec![path("/", "Prefix", backend("api", json!({ "name": "http" })))])] });
+        let missing = world(spec.clone(), vec![], vec![]);
+        let present = world(spec, vec![http_service("api")], vec![]);
+        assert_eq!(
+            services(&translate(&missing.ingress, &missing.snapshot))[0]["name"],
+            services(&translate(&present.ingress, &present.snapshot))[0]["name"]
+        );
+    }
+
+    #[test]
+    fn unsupported_backend_issues_name_the_path() {
+        let resource = json!({ "resource": { "apiGroup": "example.com", "kind": "Bucket", "name": "b" } });
+        let w = world(
+            json!({ "rules": [rule(Some("a.com"), vec![path("/one", "Prefix", resource.clone()), path("/two", "Prefix", resource)])] }),
+            vec![],
+            vec![],
+        );
+        let t = translate(&w.ingress, &w.snapshot);
+        assert_eq!(t.issues.len(), 2);
+        assert!(t.issues.iter().any(|i| i.message.contains("/one")) && t.issues.iter().any(|i| i.message.contains("/two")));
+    }
+
+    #[test]
+    fn long_names_stay_within_the_gateway_limit_and_stay_distinct() {
+        let long = |tail: &str| {
+            let mut w = world(
+                json!({ "rules": [rule(None, vec![path("/", "Prefix", backend("api", json!({ "name": "http" })))])] }),
+                vec![http_service("api")],
+                vec![],
+            );
+            w.ingress.metadata.name = Some(format!("{}{tail}", "a".repeat(240)));
+            translate(&w.ingress, &w.snapshot)
+        };
+        let (one, two) = (long("1"), long("2"));
+        let (a, b) = (services(&one)[0]["name"].as_str().unwrap().to_string(), services(&two)[0]["name"].as_str().unwrap().to_string());
+        assert!(a.len() <= 256 && b.len() <= 256, "{} {}", a.len(), b.len());
+        assert_ne!(a, b);
+        assert!(routes(&services(&one)[0])[0]["name"].as_str().unwrap().len() <= 256);
+    }
+
+    #[test]
     fn external_name_service_uses_its_dns_name() {
         let ext = service("db", json!({ "type": "ExternalName", "externalName": "db.example.com", "ports": [{ "port": 5432 }] }));
         let w = world(json!({ "rules": [rule(None, vec![path("/", "Prefix", backend("db", json!({ "number": 5432 })))])] }), vec![ext], vec![]);
@@ -508,18 +639,7 @@ mod tests {
         assert!(adc_sdk::lint::lint(&config).is_empty());
     }
 
-    const CERT: &str = "-----BEGIN CERTIFICATE-----
-MIIBpzCCAUygAwIBAgIUAvFhaDI1J8t7ifhcgoPYH6i0CvswCgYIKoZIzj0EAwIw
-EjEQMA4GA1UEAwwHZml4dHVyZTAgFw0yNjEyMTQwMzAzNTdaGA8yMTI2MTEyMDAz
-MDM1N1owEjEQMA4GA1UEAwwHZml4dHVyZTBZMBMGByqGSM49AgEGCCqGSM49AwEH
-A0IABM3VT7U6XK4nePloiDRooLZ2msGFlb3hf/USDBRoi2kIV/d8n2iiEOEuMKcQ
-ehLIq/kaT0EahAItvOoAGM0s62yjfjB8MB0GA1UdDgQWBBQIz1cb6PzbB5x7p82o
-qW28wUPTYzAfBgNVHSMEGDAWgBQIz1cb6PzbB5x7p82oqW28wUPTYzAPBgNVHRMB
-Af8EBTADAQH/MCkGA1UdEQQiMCCCDWEuZXhhbXBsZS5jb22CDyouYi5leGFtcGxl
-LmNvbTAKBggqhkjOPQQDAgNJADBGAiEA8Obb1H4Y5mzoctAcWSKE0HvbCUMng/bs
-jrrRODahhmACIQD069qonAqCFHBqlMbjCLqhaVfvC+EFG6hySo+p9L/W0g==
------END CERTIFICATE-----
-";
+    use crate::testing::{TLS_CERT as CERT, TLS_KEY as KEY};
 
     fn tls_secret(name: &str, type_: &str, entries: &[(&str, &str)]) -> Arc<k8s_openapi::api::core::v1::Secret> {
         let mut secret: k8s_openapi::api::core::v1::Secret =
@@ -538,7 +658,47 @@ jrrRODahhmACIQD069qonAqCFHBqlMbjCLqhaVfvC+EFG6hySo+p9L/W0g==
     }
 
     fn pair(name: &str) -> Arc<k8s_openapi::api::core::v1::Secret> {
-        tls_secret(name, "kubernetes.io/tls", &[("tls.crt", CERT), ("tls.key", "KEY")])
+        tls_secret(name, "kubernetes.io/tls", &[("tls.crt", CERT), ("tls.key", KEY)])
+    }
+
+    #[test]
+    fn a_key_that_is_not_pem_skips_the_ssl_with_an_issue() {
+        for key in ["KEY", "$secret://vault/key", "$env://HOME", ""] {
+            let bad = tls_secret("one", "Opaque", &[("tls.crt", CERT), ("tls.key", key)]);
+            let (ingress, snapshot) = with_tls(json!([{ "hosts": ["a.example.com"], "secretName": "one" }]), vec![bad]);
+            let t = translate(&ingress, &snapshot);
+            assert!(t.ssls.is_empty(), "key {key:?}");
+            assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["SecretInvalid"], "key {key:?}");
+            assert_eq!(services(&t).len(), 1, "the routes stay");
+        }
+    }
+
+    #[test]
+    fn a_certificate_that_is_not_pem_is_unreadable_even_with_hosts() {
+        for crt in ["not a certificate", "$env://CERT"] {
+            let bad = tls_secret("one", "Opaque", &[("tls.crt", crt), ("tls.key", KEY)]);
+            let (ingress, snapshot) = with_tls(json!([{ "hosts": ["a.example.com"], "secretName": "one" }]), vec![bad]);
+            let t = translate(&ingress, &snapshot);
+            assert!(t.ssls.is_empty());
+            assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["CertificateUnreadable"], "crt {crt:?}");
+        }
+    }
+
+    #[test]
+    fn a_translated_tls_ingress_passes_the_merge_lint() {
+        let (ingress, snapshot) = with_tls(json!([{ "hosts": ["a.example.com"], "secretName": "one" }]), vec![pair("one")]);
+        let t = translate(&ingress, &snapshot);
+        let mut document = t.document;
+        document["ssls"] = Value::Array(t.ssls);
+        assert!(crate::merge::parse_value(document, &Default::default()).is_ok());
+    }
+
+    #[test]
+    fn a_document_with_empty_nodes_passes_the_merge_lint() {
+        let w = world(json!({ "rules": [rule(None, vec![path("/", "Prefix", backend("api", json!({ "number": 80 })))])] }), vec![http_service("api")], vec![]);
+        let t = translate(&w.ingress, &w.snapshot);
+        assert_eq!(services(&t)[0]["upstream"]["nodes"], json!([]));
+        assert!(crate::merge::parse_value(t.document, &Default::default()).is_ok());
     }
 
     #[test]
@@ -566,7 +726,7 @@ jrrRODahhmACIQD069qonAqCFHBqlMbjCLqhaVfvC+EFG6hySo+p9L/W0g==
 
     #[test]
     fn an_opaque_secret_with_tls_keys_is_accepted() {
-        let opaque = tls_secret("one", "Opaque", &[("tls.crt", CERT), ("tls.key", "KEY")]);
+        let opaque = tls_secret("one", "Opaque", &[("tls.crt", CERT), ("tls.key", KEY)]);
         let (ingress, snapshot) = with_tls(json!([{ "hosts": ["a.example.com"], "secretName": "one" }]), vec![opaque]);
         assert_eq!(translate(&ingress, &snapshot).ssls.len(), 1);
     }
@@ -598,7 +758,7 @@ jrrRODahhmACIQD069qonAqCFHBqlMbjCLqhaVfvC+EFG6hySo+p9L/W0g==
 
     #[test]
     fn unparseable_certificate_with_empty_hosts_skips_the_ssl_with_an_issue() {
-        let broken = tls_secret("one", "kubernetes.io/tls", &[("tls.crt", "not a certificate"), ("tls.key", "KEY")]);
+        let broken = tls_secret("one", "kubernetes.io/tls", &[("tls.crt", "not a certificate"), ("tls.key", KEY)]);
         let (ingress, snapshot) = with_tls(json!([{ "secretName": "one" }]), vec![broken]);
         let t = translate(&ingress, &snapshot);
         assert!(t.ssls.is_empty());

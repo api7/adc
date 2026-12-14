@@ -22,6 +22,7 @@ rust-version = "1.95"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = "0.11"
+x509-parser = "0.18.1"
 async-trait = "0.1.92"
 semver = "1"
 thiserror = "2.0.20"

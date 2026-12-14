@@ -18,6 +18,15 @@ pub enum SourceKind {
     Ingress,
 }
 
+impl SourceKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            SourceKind::Config => "ADCConfig",
+            SourceKind::Ingress => "Ingress",
+        }
+    }
+}
+
 /// Identifies one source of configuration in the cluster, an `ADCConfig` or an Ingress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrRef {

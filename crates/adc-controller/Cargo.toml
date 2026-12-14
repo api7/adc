@@ -27,7 +27,7 @@ sha1 = { workspace = true }
 semver = { workspace = true }
 url = { workspace = true }
 async-trait = { workspace = true }
-x509-parser = "0.18.1"
+x509-parser = { workspace = true }
 
 [dev-dependencies]
 tracing-subscriber = { workspace = true }

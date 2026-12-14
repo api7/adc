@@ -151,7 +151,7 @@ The service account needs:
 - `events.k8s.io`, resources `events`: `create`, `patch`
 - `coordination.k8s.io`, resources `leases`: `get`, `list`, `watch`, `create`, `update`, `patch` in `--lease-namespace`
 
-Everything is watched in all namespaces, so the rules except the lease need a ClusterRole, and `install.yaml` grants them. The lease rule is a namespaced Role. Reading Secrets cluster wide is needed for TLS certificates and for `secretKeyRef` of any `ADCBackend`. A Secret that is not a certificate is dropped from the cache as soon as it is read, only its metadata stays. A controller that may not list one of these kinds fails at startup and names the kind.
+Everything is watched in all namespaces, so the rules except the lease need a ClusterRole, and `install.yaml` grants them. The lease rule is a namespaced Role. Reading Secrets cluster wide is needed for TLS certificates and for `secretKeyRef` of any `ADCBackend`. A Secret that is not a certificate is dropped from the cache as soon as it is read, only its metadata stays. A change of a Service, EndpointSlice or Secret only starts a pass when an Ingress refers to it, a rotated `ADCBackend` credential is picked up at the next resync. A controller that may not list one of these kinds fails at startup and names the kind.
 
 ## Ingress
 
@@ -172,7 +172,7 @@ Only an Ingress that clearly belongs to this controller is touched. Anything els
 
 ### Translation
 
-Each distinct `(Service, port)` of an Ingress becomes one ADC service named `<namespace>_<ingress>_<service>_<port>` and every path to it becomes a route of that service. Names do not depend on endpoints, so a change of endpoints updates the nodes and nothing else.
+Each distinct `(Service, port)` of an Ingress becomes one ADC service named `<namespace>_<ingress>_<service>_<port>` and every path to it becomes a route of that service. The port is written as the Ingress writes it, a number or a name, so a name never changes when a Service appears or its ports are renamed. Names also do not depend on endpoints, so a change of endpoints updates the nodes and nothing else. A name longer than 200 characters keeps its first 150 and gets a hash of the whole.
 
 | Ingress | Route |
 |---|---|
@@ -182,7 +182,7 @@ Each distinct `(Service, port)` of an Ingress becomes one ADC service named `<na
 | `ImplementationSpecific` | handled as `Prefix` |
 | `defaultBackend` | a route for `/*` without hosts and with the lowest priority |
 
-Priority orders `Exact`, then longer `Prefix`, then shorter `Prefix`, then the default backend, and a route with a host wins over one without on the same path. The Service port is looked up by name or number in the Service spec. A path whose Service port does not exist, whose `backend.resource` is not a Service, or whose path does not start with `/` is skipped with a Warning Event, the other paths of the Ingress still apply. A missing Service keeps the route with an empty node list, so the gateway answers 503, and adds a Warning Event. Two Ingresses that claim the same host and path are not detected, the gateway picks by priority.
+Priority orders `Exact`, then longer `Prefix`, then shorter `Prefix`, then the default backend. On the same path an exact host wins over a wildcard host, which wins over no host. The Service port is looked up by name or number in the Service spec. A path whose Service port does not exist, whose `backend.resource` is not a Service, or whose path does not start with `/` or holds a `*` or a segment starting with `:`, which the gateway would read as patterns, is skipped with a Warning Event, the other paths of the Ingress still apply. A missing Service keeps the route with an empty node list, so the gateway answers 503, and adds a Warning Event. Two Ingresses that claim the same host and path are not detected, the gateway picks by priority.
 
 ### Endpoints
 
@@ -196,7 +196,7 @@ Nodes are the addresses of the pods, never the cluster IP, so the gateway balanc
 
 ### TLS
 
-Every entry of `spec.tls` becomes one ssl with exactly the `hosts` of that entry, served with the certificate of its `secretName`, which has to exist in the namespace of the Ingress and hold `tls.crt` and `tls.key`. Opaque Secrets work as well as `kubernetes.io/tls`. Without `hosts` the names come from the certificate's subject alternative names. Identical entries of several Ingresses collapse into one ssl owned by the oldest Ingress. A missing or unreadable Secret skips the ssl with a Warning Event and leaves the routes in place. Which Secret serves a host that several entries claim is left to the gateway.
+Every entry of `spec.tls` becomes one ssl with exactly the `hosts` of that entry, served with the certificate of its `secretName`, which has to exist in the namespace of the Ingress and hold a PEM certificate in `tls.crt` and a PEM private key in `tls.key`. Opaque Secrets work as well as `kubernetes.io/tls`. Anything else, including a gateway secret reference such as `$secret://...` or `$env://...`, is refused, so a Secret that does not qualify costs its entry and never the routes of the Ingress. Without `hosts` the names come from the certificate's subject alternative names. Identical entries of several Ingresses collapse into one ssl owned by the oldest Ingress. A missing or unreadable Secret skips the ssl with a Warning Event and leaves the routes in place. Which Secret serves a host that several entries claim is left to the gateway.
 
 ### Feedback
 
