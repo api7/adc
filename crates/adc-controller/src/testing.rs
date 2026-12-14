@@ -325,5 +325,5 @@ jrrRODahhmACIQD069qonAqCFHBqlMbjCLqhaVfvC+EFG6hySo+p9L/W0g==
 -----END CERTIFICATE-----
 ";
 
-/// Shaped like a private key, long enough for the schema. It is not a real key.
-pub const TLS_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgabcdefghijklmnop\n-----END PRIVATE KEY-----\n";
+/// A throwaway PKCS8 key that exists only for tests.
+pub const TLS_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgkrNgF96dhwfBkbf5\nSph3BPyww53ykAtHL1gON9T2ATShRANCAAS0PQmX3ehnoj4RHmJg7q69G+DVPWU0\nN0eNpS62Ag8rehOiVyybRtneNNomiw9Wcmr0hjshSrlRIvstNtNYlrlM\n-----END PRIVATE KEY-----\n";

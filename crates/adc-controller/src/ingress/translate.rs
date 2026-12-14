@@ -143,8 +143,12 @@ fn certificate_names(pem: &str) -> Option<Vec<String>> {
     Some(names)
 }
 
-fn looks_like_private_key(pem: &str) -> bool {
-    pem.trim_start().starts_with("-----BEGIN ") && pem.contains("PRIVATE KEY-----")
+/// A complete PEM block of a private key whose body decodes to a DER sequence.
+fn is_private_key(pem: &str) -> bool {
+    x509_parser::pem::Pem::iter_from_buffer(pem.as_bytes())
+        .next()
+        .and_then(Result::ok)
+        .is_some_and(|block| block.label.ends_with("PRIVATE KEY") && block.contents.first() == Some(&0x30))
 }
 
 /// One SSL for one `spec.tls` entry, with only the hosts that entry names. The SSL has to pass the lint
@@ -170,7 +174,7 @@ fn tls_entry(namespace: &str, entry: &IngressTLS, snapshot: &Snapshot, issues: &
         issues.push(Issue::new("CertificateUnreadable", format!("tls.crt of Secret {namespace}/{secret_name} is not a PEM certificate")));
         return None;
     };
-    if !looks_like_private_key(&key) {
+    if !is_private_key(&key) {
         issues.push(Issue::new("SecretInvalid", format!("tls.key of Secret {namespace}/{secret_name} is not a PEM private key")));
         return None;
     }
@@ -693,6 +697,24 @@ mod tests {
 
     fn pair(name: &str) -> Arc<k8s_openapi::api::core::v1::Secret> {
         tls_secret(name, "kubernetes.io/tls", &[("tls.crt", CERT), ("tls.key", KEY)])
+    }
+
+    #[test]
+    fn a_key_with_pem_markers_and_a_broken_body_skips_the_ssl_with_an_issue() {
+        let broken = [
+            "-----BEGIN PRIVATE KEY-----\n!!! not base64 !!!\n-----END PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n",
+        ];
+        for key in broken {
+            let (ingress, snapshot) = with_tls(
+                json!([{ "hosts": ["a.example.com"], "secretName": "cert" }]),
+                vec![tls_secret("cert", "kubernetes.io/tls", &[("tls.crt", CERT), ("tls.key", key)])],
+            );
+            let t = translate(&ingress, &snapshot);
+            assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["SecretInvalid"], "{key}");
+            assert!(t.ssls.is_empty() && !services(&t).is_empty(), "{key}");
+        }
     }
 
     #[test]
