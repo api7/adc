@@ -3,7 +3,9 @@
 pub mod class;
 pub mod plan;
 pub mod endpoints;
+pub mod events;
 pub mod snapshot;
+pub mod watch;
 pub mod translate;
 
 /// Controller name an `IngressClass` carries to be owned by this controller.

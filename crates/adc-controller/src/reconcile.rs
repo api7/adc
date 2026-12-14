@@ -7,10 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adc_sdk::{Backend, BackendError};
-use futures::StreamExt;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use kube::api::{Patch, PatchParams};
-use kube::runtime::{WatchStreamExt, reflector, watcher};
+use kube::runtime::events::{Recorder, Reporter};
 use kube::{Api, Client, ResourceExt};
 use tokio::sync::Notify;
 
@@ -20,7 +19,9 @@ use crate::crd::{ADCBackend, ADCBackendStatus, ADCConfig, ADCConfigStatus};
 use crate::error::ControllerError;
 use crate::groups::{self, GroupKey, Unresolved};
 use crate::ingress::plan::IngressInput;
+use crate::ingress::events::Tracker;
 use crate::ingress::snapshot::Snapshot;
+use crate::ingress::watch;
 use crate::ingress::{self, IngressReport, Issue};
 use crate::leader;
 use crate::merge::{self, CrRef, SourceKind};
@@ -480,41 +481,20 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
     tracing::info!(identity = %identity, "joined the leader election, waiting for the lease");
 
     let notify = Arc::new(Notify::new());
-    let (config_store, config_writer) = reflector::store::<ADCConfig>();
-    let config_notify = notify.clone();
-    let config_api: Api<ADCConfig> = Api::all(client.clone());
-    let config_task = tokio::spawn(async move {
-        let stream =
-            watcher(config_api, watcher::Config::default()).default_backoff().reflect(config_writer).touched_objects();
-        futures::pin_mut!(stream);
-        while let Some(item) = stream.next().await {
-            if let Err(error) = item {
-                tracing::warn!("watching ADCConfig failed: {error}");
-            }
-            config_notify.notify_one();
-        }
-    });
-    let (backend_store, backend_writer) = reflector::store::<ADCBackend>();
-    let backend_notify = notify.clone();
-    let backend_api: Api<ADCBackend> = Api::all(client.clone());
-    let backend_task = tokio::spawn(async move {
-        let stream =
-            watcher(backend_api, watcher::Config::default()).default_backoff().reflect(backend_writer).touched_objects();
-        futures::pin_mut!(stream);
-        while let Some(item) = stream.next().await {
-            if let Err(error) = item {
-                tracing::warn!("watching ADCBackend failed: {error}");
-            }
-            backend_notify.notify_one();
-        }
-    });
+    let (config_store, config_task) = watch::spawn(Api::<ADCConfig>::all(client.clone()), notify.clone(), "ADCConfig", watch::keep);
+    let (backend_store, backend_task) = watch::spawn(Api::<ADCBackend>::all(client.clone()), notify.clone(), "ADCBackend", watch::keep);
+    let (ingress_stores, ingress_tasks) = watch::start(&client, &notify).await?;
     config_store.wait_until_ready().await.map_err(|error| ControllerError::msg(error.to_string()))?;
     backend_store.wait_until_ready().await.map_err(|error| ControllerError::msg(error.to_string()))?;
     tracing::info!(
         adcconfigs = config_store.state().len(),
         adcbackends = backend_store.state().len(),
-        "the ADCConfig and ADCBackend caches are synced"
+        ingresses = ingress_stores.ingresses.state().len(),
+        ingressclasses = ingress_stores.classes.state().len(),
+        "the resource caches are synced"
     );
+    let recorder = Recorder::new(client.clone(), Reporter { controller: "adc-controller".into(), instance: Some(identity.clone()) });
+    let mut tracker = Tracker::new();
 
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
@@ -542,7 +522,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
         }
         if !pending {
             tokio::select! {
-                _ = notify.notified() => reason = "ADCConfig or ADCBackend changed",
+                _ = notify.notified() => reason = "a watched resource changed",
                 _ = interval.tick() => {
                     force = Force::All;
                     reason = "periodic resync";
@@ -571,7 +551,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
             continue;
         }
 
-        let snapshot = Snapshot::empty();
+        let snapshot = ingress_stores.snapshot();
         let result = tokio::select! {
             result = pass(&ctx, config_store.state(), backend_store.state(), &snapshot, &mut states, &force) => Some(result),
             _ = fence.wait_for_loss() => None,
@@ -604,6 +584,12 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
                         tracing::warn!("failed to write status of ADCBackend {}/{}: {error}", key.namespace, key.backend);
                     }
                 }
+                for emit in tracker.changed(&report.ingress) {
+                    if fence.check().is_err() {
+                        break;
+                    }
+                    ingress::events::publish(&recorder, &emit).await;
+                }
                 for (key, message) in &report.rejected {
                     tracing::warn!("the gateway of ADCBackend {}/{} rejected the update: {message}", key.namespace, key.backend);
                 }
@@ -633,6 +619,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
     tracing::info!("shutting down, releasing the lease");
     config_task.abort();
     backend_task.abort();
+    ingress_tasks.iter().for_each(|task| task.abort());
     // The lease manager releases the lease once every receiver is gone.
     let leader::Elector { fence: elector_fence, task } = elector;
     drop(elector_fence);
