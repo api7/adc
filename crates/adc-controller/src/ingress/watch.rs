@@ -9,7 +9,7 @@ use futures::StreamExt;
 use k8s_openapi::api::core::v1::{Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::api::networking::v1::{Ingress, IngressClass};
-use kube::api::ListParams;
+use kube::api::{ListParams, WatchParams};
 use kube::runtime::reflector::Store;
 use kube::runtime::{WatchStreamExt, reflector, watcher};
 use kube::{Api, Client, Resource};
@@ -143,10 +143,11 @@ pub async fn preflight<K>(api: &Api<K>, kind: &str) -> Result<(), ControllerErro
 where
     K: Resource + Clone + DeserializeOwned + Debug,
 {
-    api.list(&ListParams::default().limit(1))
-        .await
-        .map(|_| ())
-        .map_err(|error| ControllerError::msg(format!("cannot list {kind}, check the RBAC of the controller: {error}")))
+    let denied = |verb: &str, error: kube::Error| ControllerError::msg(format!("cannot {verb} {kind}, check the RBAC of the controller: {error}"));
+    api.list(&ListParams::default().limit(1)).await.map_err(|error| denied("list", error))?;
+    // Opening the stream is enough: a denied watch fails there, and dropping the stream closes it.
+    let _stream = api.watch(&WatchParams::default().timeout(1), "0").await.map_err(|error| denied("watch", error))?;
+    Ok(())
 }
 
 /// The stores of every kind translation reads.
@@ -290,6 +291,40 @@ mod tests {
         assert!(wakes(&watcher::Event::Delete(2u8), &even));
         assert!(!wakes(&watcher::Event::Apply(3u8), &even));
         assert!(!wakes(&watcher::Event::Delete(3u8), &even));
+    }
+
+    fn client_where(allowed: &'static [&'static str]) -> Client {
+        use kube::client::Body;
+        let service = tower::service_fn(move |request: http::Request<Body>| async move {
+            let verb = if request.uri().query().is_some_and(|q| q.contains("watch=true")) { "watch" } else { "list" };
+            let (status, body) = if allowed.contains(&verb) {
+                (200, if verb == "list" { r#"{"apiVersion":"v1","kind":"ServiceList","metadata":{},"items":[]}"#.to_string() } else { String::new() })
+            } else {
+                (403, r#"{"apiVersion":"v1","kind":"Status","status":"Failure","message":"forbidden","reason":"Forbidden","code":403}"#.to_string())
+            };
+            Ok::<_, std::convert::Infallible>(http::Response::builder().status(status).body(Body::from(body.into_bytes())).unwrap())
+        });
+        Client::new(service, "default")
+    }
+
+    #[tokio::test]
+    async fn preflight_passes_when_list_and_watch_are_allowed() {
+        let client = client_where(&["list", "watch"]);
+        preflight(&Api::<Service>::all(client), "Service").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn preflight_fails_when_watch_is_denied_and_names_the_verb() {
+        let client = client_where(&["list"]);
+        let error = preflight(&Api::<Service>::all(client), "Service").await.unwrap_err().to_string();
+        assert!(error.contains("watch") && error.contains("Service"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn preflight_fails_when_list_is_denied_and_names_the_verb() {
+        let client = client_where(&["watch"]);
+        let error = preflight(&Api::<Service>::all(client), "Service").await.unwrap_err().to_string();
+        assert!(error.contains("list") && error.contains("Service"), "{error}");
     }
 
     #[test]
