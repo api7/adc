@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use adc_sdk::resources::UpstreamNode;
 use k8s_openapi::api::core::v1::ServicePort;
-use k8s_openapi::api::networking::v1::{Ingress, IngressBackend};
+use k8s_openapi::api::networking::v1::{Ingress, IngressBackend, IngressTLS};
 use serde_json::{Value, json};
 
 use super::Issue;
@@ -101,6 +101,59 @@ fn uris(kind: PathKind, path: &str) -> Vec<String> {
     }
 }
 
+/// DNS names in the subject alternative names of the first certificate of a PEM.
+fn san_names(pem: &str) -> Option<Vec<String>> {
+    use x509_parser::extensions::GeneralName;
+    let (_, block) = x509_parser::pem::parse_x509_pem(pem.as_bytes()).ok()?;
+    let certificate = block.parse_x509().ok()?;
+    let san = certificate.subject_alternative_name().ok()??;
+    let names: Vec<String> = san
+        .value
+        .general_names
+        .iter()
+        .filter_map(|name| match name {
+            GeneralName::DNSName(dns) => Some((*dns).to_string()),
+            _ => None,
+        })
+        .collect();
+    (!names.is_empty()).then_some(names)
+}
+
+/// One SSL for one `spec.tls` entry, with only the hosts that entry names.
+fn tls_entry(namespace: &str, entry: &IngressTLS, snapshot: &Snapshot, issues: &mut Vec<Issue>) -> Option<Value> {
+    let Some(secret_name) = entry.secret_name.as_deref().filter(|name| !name.is_empty()) else {
+        issues.push(Issue::new("SecretNotFound", "a tls entry without secretName has no certificate to serve"));
+        return None;
+    };
+    let Some(secret) = snapshot.secret(namespace, secret_name) else {
+        issues.push(Issue::new("SecretNotFound", format!("Secret {namespace}/{secret_name} does not exist")));
+        return None;
+    };
+    let read = |key: &str| {
+        let bytes = secret.data.as_ref()?.get(key)?;
+        String::from_utf8(bytes.0.clone()).ok()
+    };
+    let (Some(certificate), Some(key)) = (read("tls.crt"), read("tls.key")) else {
+        issues.push(Issue::new("SecretInvalid", format!("Secret {namespace}/{secret_name} needs readable tls.crt and tls.key")));
+        return None;
+    };
+    let mut hosts: Vec<String> = entry.hosts.clone().unwrap_or_default().into_iter().filter(|host| !host.is_empty()).collect();
+    if hosts.is_empty() {
+        match san_names(&certificate) {
+            Some(names) => hosts = names,
+            None => {
+                let why = format!("the certificate in Secret {namespace}/{secret_name} has no DNS names to serve and the tls entry lists no hosts");
+                issues.push(Issue::new("CertificateUnreadable", why));
+                return None;
+            }
+        }
+    }
+    hosts.sort();
+    hosts.dedup();
+    let id = format!("ing-{}", value_hash(&json!([namespace, secret_name, hosts])));
+    Some(json!({ "id": id, "snis": hosts, "certificates": [{ "certificate": certificate, "key": key }] }))
+}
+
 pub fn translate(ingress: &Ingress, snapshot: &Snapshot) -> Translated {
     let namespace = ingress.metadata.namespace.clone().unwrap_or_default();
     let name = ingress.metadata.name.clone().unwrap_or_default();
@@ -146,6 +199,11 @@ pub fn translate(ingress: &Ingress, snapshot: &Snapshot) -> Translated {
         add(None, "", "Default", PathKind::Default, backend, &mut issues);
     }
 
+    let mut ssls: Vec<Value> =
+        spec.and_then(|spec| spec.tls.as_deref()).unwrap_or_default().iter().filter_map(|entry| tls_entry(&namespace, entry, snapshot, &mut issues)).collect();
+    ssls.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    ssls.dedup_by(|a, b| a["id"] == b["id"]);
+
     issues.sort();
     issues.dedup();
     let services: Vec<Value> = services
@@ -158,7 +216,7 @@ pub fn translate(ingress: &Ingress, snapshot: &Snapshot) -> Translated {
             })
         })
         .collect();
-    Translated { document: json!({ "services": services }), ssls: Vec::new(), issues }
+    Translated { document: json!({ "services": services }), ssls, issues }
 }
 
 #[cfg(test)]
@@ -448,5 +506,102 @@ mod tests {
         let t = translate(&w.ingress, &w.snapshot);
         let config: Configuration = serde_json::from_value(t.document).expect("parses as a configuration");
         assert!(adc_sdk::lint::lint(&config).is_empty());
+    }
+
+    const CERT: &str = "-----BEGIN CERTIFICATE-----
+MIIBpzCCAUygAwIBAgIUAvFhaDI1J8t7ifhcgoPYH6i0CvswCgYIKoZIzj0EAwIw
+EjEQMA4GA1UEAwwHZml4dHVyZTAgFw0yNjEyMTQwMzAzNTdaGA8yMTI2MTEyMDAz
+MDM1N1owEjEQMA4GA1UEAwwHZml4dHVyZTBZMBMGByqGSM49AgEGCCqGSM49AwEH
+A0IABM3VT7U6XK4nePloiDRooLZ2msGFlb3hf/USDBRoi2kIV/d8n2iiEOEuMKcQ
+ehLIq/kaT0EahAItvOoAGM0s62yjfjB8MB0GA1UdDgQWBBQIz1cb6PzbB5x7p82o
+qW28wUPTYzAfBgNVHSMEGDAWgBQIz1cb6PzbB5x7p82oqW28wUPTYzAPBgNVHRMB
+Af8EBTADAQH/MCkGA1UdEQQiMCCCDWEuZXhhbXBsZS5jb22CDyouYi5leGFtcGxl
+LmNvbTAKBggqhkjOPQQDAgNJADBGAiEA8Obb1H4Y5mzoctAcWSKE0HvbCUMng/bs
+jrrRODahhmACIQD069qonAqCFHBqlMbjCLqhaVfvC+EFG6hySo+p9L/W0g==
+-----END CERTIFICATE-----
+";
+
+    fn tls_secret(name: &str, type_: &str, entries: &[(&str, &str)]) -> Arc<k8s_openapi::api::core::v1::Secret> {
+        let mut secret: k8s_openapi::api::core::v1::Secret =
+            serde_json::from_value(json!({ "metadata": { "name": name, "namespace": "ns" }, "type": type_ })).unwrap();
+        secret.data = Some(entries.iter().map(|(k, v)| (k.to_string(), k8s_openapi::ByteString(v.as_bytes().to_vec()))).collect());
+        Arc::new(secret)
+    }
+
+    fn with_tls(tls: Value, secrets: Vec<Arc<k8s_openapi::api::core::v1::Secret>>) -> (Ingress, Snapshot) {
+        let spec = json!({
+            "tls": tls,
+            "rules": [rule(Some("a.example.com"), vec![path("/", "Prefix", backend("api", json!({ "name": "http" })))])],
+        });
+        let service: Arc<k8s_openapi::api::core::v1::Service> = Arc::new(serde_json::from_value(http_service("api")).unwrap());
+        (ingress(spec), Snapshot::new(vec![], vec![], vec![service], vec![], secrets))
+    }
+
+    fn pair(name: &str) -> Arc<k8s_openapi::api::core::v1::Secret> {
+        tls_secret(name, "kubernetes.io/tls", &[("tls.crt", CERT), ("tls.key", "KEY")])
+    }
+
+    #[test]
+    fn each_tls_entry_becomes_its_own_ssl_with_only_its_hosts() {
+        let tls = json!([{ "hosts": ["a.example.com"], "secretName": "one" }, { "hosts": ["b.example.com", "c.example.com"], "secretName": "two" }]);
+        let (ingress, snapshot) = with_tls(tls, vec![pair("one"), pair("two")]);
+        let t = translate(&ingress, &snapshot);
+        assert!(t.issues.is_empty(), "{:?}", t.issues);
+        let mut snis: Vec<Value> = t.ssls.iter().map(|ssl| ssl["snis"].clone()).collect();
+        snis.sort_by_key(|v| v.to_string());
+        assert_eq!(snis, vec![json!(["a.example.com"]), json!(["b.example.com", "c.example.com"])]);
+        let config: Configuration = serde_json::from_value(json!({ "ssls": t.ssls })).expect("parses as SSL objects");
+        assert_eq!(config.ssls.unwrap().len(), 2);
+    }
+
+    #[test]
+    fn two_ingresses_with_an_identical_tls_entry_get_the_same_ssl_id() {
+        let tls = json!([{ "hosts": ["a.example.com", "b.example.com"], "secretName": "one" }]);
+        let (first, snapshot) = with_tls(tls.clone(), vec![pair("one")]);
+        let reordered = json!([{ "hosts": ["b.example.com", "a.example.com"], "secretName": "one" }]);
+        let (mut second, _) = with_tls(reordered, vec![]);
+        second.metadata.name = Some("other".into());
+        assert_eq!(translate(&first, &snapshot).ssls[0]["id"], translate(&second, &snapshot).ssls[0]["id"]);
+    }
+
+    #[test]
+    fn an_opaque_secret_with_tls_keys_is_accepted() {
+        let opaque = tls_secret("one", "Opaque", &[("tls.crt", CERT), ("tls.key", "KEY")]);
+        let (ingress, snapshot) = with_tls(json!([{ "hosts": ["a.example.com"], "secretName": "one" }]), vec![opaque]);
+        assert_eq!(translate(&ingress, &snapshot).ssls.len(), 1);
+    }
+
+    #[test]
+    fn a_missing_secret_skips_the_ssl_and_keeps_the_routes_with_an_issue() {
+        let (ingress, snapshot) = with_tls(json!([{ "hosts": ["a.example.com"], "secretName": "ghost" }]), vec![]);
+        let t = translate(&ingress, &snapshot);
+        assert!(t.ssls.is_empty());
+        assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["SecretNotFound"]);
+        assert_eq!(services(&t).len(), 1);
+    }
+
+    #[test]
+    fn a_secret_without_tls_keys_skips_the_ssl_with_an_issue() {
+        let bare = tls_secret("one", "Opaque", &[("tls.crt", CERT)]);
+        let (ingress, snapshot) = with_tls(json!([{ "hosts": ["a.example.com"], "secretName": "one" }]), vec![bare]);
+        let t = translate(&ingress, &snapshot);
+        assert!(t.ssls.is_empty());
+        assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["SecretInvalid"]);
+    }
+
+    #[test]
+    fn empty_hosts_take_the_snis_from_the_certificate_san() {
+        let (ingress, snapshot) = with_tls(json!([{ "secretName": "one" }]), vec![pair("one")]);
+        let t = translate(&ingress, &snapshot);
+        assert_eq!(t.ssls[0]["snis"], json!(["*.b.example.com", "a.example.com"]));
+    }
+
+    #[test]
+    fn unparseable_certificate_with_empty_hosts_skips_the_ssl_with_an_issue() {
+        let broken = tls_secret("one", "kubernetes.io/tls", &[("tls.crt", "not a certificate"), ("tls.key", "KEY")]);
+        let (ingress, snapshot) = with_tls(json!([{ "secretName": "one" }]), vec![broken]);
+        let t = translate(&ingress, &snapshot);
+        assert!(t.ssls.is_empty());
+        assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["CertificateUnreadable"]);
     }
 }
