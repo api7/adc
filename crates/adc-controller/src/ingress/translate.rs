@@ -152,12 +152,12 @@ fn certificate_names(pem: &str) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// A complete PEM block of a private key whose body decodes to a DER sequence.
+/// An unencrypted private key in a complete PEM block whose body is exactly one DER sequence.
 fn is_private_key(pem: &str) -> bool {
-    x509_parser::pem::Pem::iter_from_buffer(pem.as_bytes())
-        .next()
-        .and_then(Result::ok)
-        .is_some_and(|block| block.label.ends_with("PRIVATE KEY") && block.contents.first() == Some(&0x30))
+    x509_parser::pem::Pem::iter_from_buffer(pem.as_bytes()).next().and_then(Result::ok).is_some_and(|block| {
+        matches!(block.label.as_str(), "PRIVATE KEY" | "RSA PRIVATE KEY" | "EC PRIVATE KEY")
+            && x509_parser::der_parser::der::parse_der_sequence(&block.contents).is_ok_and(|(rest, _)| rest.is_empty())
+    })
 }
 
 /// One SSL for one `spec.tls` entry, with only the hosts that entry names. The SSL has to pass the lint
@@ -734,6 +734,28 @@ mod tests {
             assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["SecretInvalid"], "{key}");
             assert!(t.ssls.is_empty() && !services(&t).is_empty(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_truncated_or_encrypted_private_key_skips_the_ssl_with_an_issue() {
+        let body: String = KEY.lines().filter(|line| !line.starts_with("-----")).collect();
+        let truncated = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", &body[..body.len() / 2 / 4 * 4]);
+        let trailing = KEY.replace("\n-----END", "AAAA\n-----END");
+        let encrypted = KEY.replace("BEGIN PRIVATE", "BEGIN ENCRYPTED PRIVATE").replace("END PRIVATE", "END ENCRYPTED PRIVATE");
+        for key in [truncated, trailing, encrypted] {
+            let (ingress, snapshot) = with_tls(
+                json!([{ "hosts": ["a.example.com"], "secretName": "cert" }]),
+                vec![tls_secret("cert", "kubernetes.io/tls", &[("tls.crt", CERT), ("tls.key", key.as_str())])],
+            );
+            let t = translate(&ingress, &snapshot);
+            assert_eq!(t.issues.iter().map(|i| i.reason).collect::<Vec<_>>(), vec!["SecretInvalid"], "{key}");
+        }
+    }
+
+    #[test]
+    fn rsa_and_ec_private_keys_are_accepted_by_label() {
+        assert!(is_private_key(&KEY.replace("BEGIN PRIVATE", "BEGIN EC PRIVATE").replace("END PRIVATE", "END EC PRIVATE")));
+        assert!(is_private_key(KEY));
     }
 
     #[test]
