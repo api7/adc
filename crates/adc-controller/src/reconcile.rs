@@ -166,6 +166,7 @@ async fn sync_group(
     // A new client means a changed target, so nothing counts as synced yet.
     if !state.synced_to.as_ref().is_some_and(|synced| Arc::ptr_eq(synced, &target.backend)) {
         state.last_synced = None;
+        state.ingress_held = Quarantine::default();
         state.synced_to = Some(target.backend.clone());
     }
 
@@ -1203,6 +1204,24 @@ mod tests {
         for ingress in &report.ingress {
             assert!(ingress.issues.iter().any(|issue| issue.reason == "Quarantined"), "{}: {:?}", ingress.source.name, ingress.issues);
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_gateway_for_the_same_backend_does_not_inherit_the_ingress_quarantine() {
+        let targets = Arc::new(ScriptedTargets::default());
+        let first = Arc::new(Scripted::new());
+        first.on_validate(|events| Ok(invalid_for(events, &[WEB_SERVICE])));
+        targets.add("b", first.clone(), BackendType::Apisix);
+        let ctx = test_ctx(targets.clone());
+        let snapshot = cluster(vec![web_ingress("web", "ours", 1)], &["10.0.0.1"]);
+        let mut states = States::new();
+        let held = run_with(&ctx, &[], &snapshot, &mut states, Force::None).await;
+        assert!(held.ingress[0].issues.iter().any(|issue| issue.reason == "Quarantined"));
+
+        let second = Arc::new(Scripted::new());
+        targets.add("b", second.clone(), BackendType::Apisix);
+        run_with(&ctx, &[], &snapshot, &mut states, Force::None).await;
+        assert!(pushed_any(&second, WEB_SERVICE), "{:?}", second.pushed_names());
     }
 
     #[tokio::test]
