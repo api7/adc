@@ -2,6 +2,8 @@
 
 pub mod class;
 pub mod endpoints;
+pub mod snapshot;
+pub mod translate;
 
 /// Controller name an `IngressClass` carries to be owned by this controller.
 pub const DEFAULT_CONTROLLER_NAME: &str = "adc.api7.ai/ingress-controller";
