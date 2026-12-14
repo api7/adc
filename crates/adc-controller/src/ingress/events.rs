@@ -38,6 +38,12 @@ impl Tracker {
         self.last.clear();
     }
 
+    /// Drops what is known about the Ingress of an Event that was not delivered, so the next pass sends it again.
+    pub fn forget(&mut self, emit: &Emit) {
+        let key = (emit.reference.namespace.clone().unwrap_or_default(), emit.reference.name.clone().unwrap_or_default());
+        self.last.remove(&key);
+    }
+
     /// Events for what is new in `reports`. An Ingress missing from `reports` is forgotten.
     pub fn changed(&mut self, reports: &[IngressReport]) -> Vec<Emit> {
         let mut emits = Vec::new();
@@ -71,7 +77,8 @@ impl Tracker {
     }
 }
 
-pub async fn publish(recorder: &Recorder, emit: &Emit) {
+/// Whether the Event was delivered.
+pub async fn publish(recorder: &Recorder, emit: &Emit) -> bool {
     let event = Event {
         type_: if emit.warning { EventType::Warning } else { EventType::Normal },
         reason: emit.reason.clone(),
@@ -79,8 +86,12 @@ pub async fn publish(recorder: &Recorder, emit: &Emit) {
         action: "Reconcile".into(),
         secondary: None,
     };
-    if let Err(error) = recorder.publish(&event, &emit.reference).await {
-        tracing::warn!(reason = %emit.reason, "failed to publish an Event for an Ingress: {error}");
+    match recorder.publish(&event, &emit.reference).await {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(reason = %emit.reason, "failed to publish an Event for an Ingress: {error}");
+            false
+        }
     }
 }
 
@@ -92,7 +103,7 @@ mod tests {
     fn report(name: &str, issues: &[(&'static str, &str)], synced: bool) -> IngressReport {
         IngressReport {
             source: CrRef { kind: SourceKind::Ingress, namespace: "ns".into(), name: name.into(), created: None, generation: 1 },
-            reference: ObjectReference { name: Some(name.into()), ..ObjectReference::default() },
+            reference: ObjectReference { name: Some(name.into()), namespace: Some("ns".into()), ..ObjectReference::default() },
             issues: issues.iter().map(|(reason, message)| Issue::new(reason, *message)).collect(),
             synced,
         }
@@ -117,6 +128,18 @@ mod tests {
         let mut tracker = Tracker::new();
         assert_eq!(tracker.changed(&[report("web", &[], true)]).len(), 1);
         assert!(tracker.changed(&[report("web", &[], true)]).is_empty());
+    }
+
+    #[test]
+    fn a_forgotten_event_is_emitted_again_by_the_next_identical_report() {
+        let mut tracker = Tracker::new();
+        let reports = [report("web", &[("PortNotFound", "no port")], true), report("other", &[], true)];
+        let emits = tracker.changed(&reports);
+        assert_eq!(emits.len(), 2);
+        tracker.forget(&emits[0]);
+        let again = tracker.changed(&reports);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].reference.name.as_deref(), Some("web"));
     }
 
     #[test]

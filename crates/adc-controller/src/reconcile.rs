@@ -592,7 +592,9 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
                         tracker.reset();
                         break;
                     }
-                    ingress::events::publish(&recorder, &emit).await;
+                    if !ingress::events::publish(&recorder, &emit).await {
+                        tracker.forget(&emit);
+                    }
                 }
                 for (key, message) in &report.rejected {
                     tracing::warn!("the gateway of ADCBackend {}/{} rejected the update: {message}", key.namespace, key.backend);
