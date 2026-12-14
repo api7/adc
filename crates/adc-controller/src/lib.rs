@@ -6,6 +6,7 @@ pub mod backends;
 pub mod crd;
 pub mod error;
 pub mod groups;
+pub mod ingress;
 pub mod labels;
 pub mod leader;
 pub mod merge;
