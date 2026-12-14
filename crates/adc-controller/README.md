@@ -127,7 +127,7 @@ Both use a fixed example admin key and keep nothing on disk. The etcd variant st
 | `--lease-name` | | default `adc-controller` |
 | `--lease-duration`, `--renew-deadline` | | default 15s and 10s, the renew deadline must be shorter |
 | `--debounce` | | quiet period before a pass, default 2s |
-| `--ingress-controller-name` | | `spec.controller` an `IngressClass` must carry to be owned by this controller, default `adc.api7.ai/ingress-controller`. Give each controller instance of one cluster its own name and its own `--lease-name` |
+| `--ingress-controller-name` | | `spec.controller` an `IngressClass` must carry to be owned by this controller, default `adc.api7.ai/ingress-controller`. Run one logical controller per cluster: its replicas share this name and the lease |
 | `--resync-interval` | | full pass even without changes, default 10m, catches drift on the gateway and picks up rotated Secrets |
 | `--log-format` | `ADC_LOG_FORMAT` | `text` or `json`, see [Logging](#logging) |
 
@@ -304,4 +304,4 @@ The e2e tests also cover two backends sharing one gateway. The `controller-kind`
 - An inline `value` credential is stored unencrypted in etcd and is visible to everyone who can read the `ADCBackend`. A rotated Secret takes effect on the next pass, not immediately.
 - Only the namespaced `ADCBackend` exists. A config cannot reference a backend of another namespace. An Ingress can, through its `IngressClass`.
 - Deleting an `ADCBackend` leaves what it pushed on the gateway. Deleting the last source of a backend that still exists clears it.
-- Two controllers in one cluster need different `--ingress-controller-name` values, otherwise both own the same classes.
+- Run one logical controller per cluster. Every controller reconciles every `ADCBackend`, and one that finds no source for a backend pushes an empty configuration there, so a second controller would delete what the first one manages. Different `--ingress-controller-name` values do not prevent this.
