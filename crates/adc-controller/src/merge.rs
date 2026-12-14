@@ -11,9 +11,17 @@ use serde_json::Value;
 use crate::crd::ADCConfigSpec;
 use crate::labels;
 
-/// Identifies one `ADCConfig` in the cluster.
+/// What a merge input was read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SourceKind {
+    Config,
+    Ingress,
+}
+
+/// Identifies one source of configuration in the cluster, an `ADCConfig` or an Ingress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrRef {
+    pub kind: SourceKind,
     pub namespace: String,
     pub name: String,
     pub created: Option<Time>,
@@ -23,8 +31,8 @@ pub struct CrRef {
 impl CrRef {
     /// Earlier creation wins, then namespace and name. A missing timestamp
     /// sorts last.
-    fn sort_key(&self) -> (bool, Option<&Time>, &str, &str) {
-        (self.created.is_none(), self.created.as_ref(), &self.namespace, &self.name)
+    pub(crate) fn sort_key(&self) -> (bool, Option<&Time>, &str, &str, SourceKind) {
+        (self.created.is_none(), self.created.as_ref(), &self.namespace, &self.name, self.kind)
     }
 }
 
@@ -76,11 +84,16 @@ pub struct MergeResult {
 }
 
 pub fn parse(spec: &ADCConfigSpec, labels: &HashMap<String, String>) -> Result<Configuration, ParseError> {
-    let mut value = match (&spec.config, &spec.config_object) {
+    let value = match (&spec.config, &spec.config_object) {
         (Some(text), None) => adc_sdk::yaml::from_str::<Value>(text).map_err(|e| ParseError::Invalid(e.to_string()))?,
         (None, Some(object)) => object.clone(),
         _ => return Err(ParseError::Exclusive),
     };
+    parse_value(value, labels)
+}
+
+/// Stamps the selector labels onto a configuration document, then parses and lints it.
+pub fn parse_value(mut value: Value, labels: &HashMap<String, String>) -> Result<Configuration, ParseError> {
     labels::stamp(&mut value, labels);
     let config: Configuration = serde_json::from_value(value).map_err(|e| ParseError::Invalid(e.to_string()))?;
     let issues = adc_sdk::lint::lint(&config);
@@ -214,6 +227,7 @@ mod tests {
 
     fn cr(ns: &str, name: &str, secs: Option<i64>) -> CrRef {
         CrRef {
+            kind: SourceKind::Config,
             namespace: ns.into(),
             name: name.into(),
             created: secs.map(|s| Time(k8s_openapi::jiff::Timestamp::from_second(s).unwrap())),

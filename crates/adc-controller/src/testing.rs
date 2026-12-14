@@ -259,3 +259,55 @@ impl TargetProvider for ScriptedTargets {
         Ok(Target { backend: scripted, kind, labels: managed_labels(&selector), selector })
     }
 }
+
+/// An `IngressClass`, pointing at the `ADCBackend` `ns/<backend>` when one is given.
+pub fn ingress_class(name: &str, controller: &str, backend: Option<&str>) -> std::sync::Arc<k8s_openapi::api::networking::v1::IngressClass> {
+    let mut spec = serde_json::json!({ "controller": controller });
+    if let Some(backend) = backend {
+        spec["parameters"] = serde_json::json!({
+            "apiGroup": "adc.api7.ai", "kind": "ADCBackend", "name": backend, "scope": "Namespace", "namespace": "ns",
+        });
+    }
+    std::sync::Arc::new(serde_json::from_value(serde_json::json!({ "metadata": { "name": name }, "spec": spec })).unwrap())
+}
+
+/// An Ingress in `ns` sending `/` to port 80 of the Service `api`.
+pub fn web_ingress(name: &str, class: &str, secs: i64) -> std::sync::Arc<k8s_openapi::api::networking::v1::Ingress> {
+    let created = k8s_openapi::jiff::Timestamp::from_second(secs).unwrap().to_string();
+    std::sync::Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "metadata": { "name": name, "namespace": "ns", "creationTimestamp": created, "generation": 1 },
+            "spec": {
+                "ingressClassName": class,
+                "rules": [{ "host": "a.example.com", "http": { "paths": [
+                    { "path": "/", "pathType": "Prefix", "backend": { "service": { "name": "api", "port": { "number": 80 } } } }
+                ] } }],
+            },
+        }))
+        .unwrap(),
+    )
+}
+
+pub fn api_service() -> std::sync::Arc<k8s_openapi::api::core::v1::Service> {
+    std::sync::Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "metadata": { "name": "api", "namespace": "ns" },
+            "spec": { "ports": [{ "name": "http", "port": 80 }] },
+        }))
+        .unwrap(),
+    )
+}
+
+/// The one EndpointSlice of the Service `api`.
+pub fn api_slice(addresses: &[&str]) -> std::sync::Arc<k8s_openapi::api::discovery::v1::EndpointSlice> {
+    let endpoints: Vec<_> = addresses.iter().map(|a| serde_json::json!({ "addresses": [a] })).collect();
+    std::sync::Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "metadata": { "name": "api-1", "namespace": "ns", "labels": { "kubernetes.io/service-name": "api" } },
+            "addressType": "IPv4",
+            "endpoints": endpoints,
+            "ports": [{ "name": "http", "port": 8080 }],
+        }))
+        .unwrap(),
+    )
+}
