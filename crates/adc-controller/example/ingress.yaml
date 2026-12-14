@@ -3,7 +3,8 @@
 # Apply install.yaml and apisix-etcd.yaml first. For the standalone trial gateway, change the namespace and name
 # of the ADCBackend in the IngressClass parameters to apisix-standalone and gateway.
 #
-# The TLS entry reads the Secret web-tls. Create it from your own certificate and key before or after applying:
+# The TLS entry reads the Secret web-tls. Create it from your own certificate and key after applying this file,
+# which creates the namespace demo:
 #   kubectl -n demo create secret tls web-tls --cert=tls.crt --key=tls.key
 # Until it exists the Ingress gets a Warning Event with reason SecretNotFound and is served without TLS.
 #
