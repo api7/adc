@@ -180,7 +180,10 @@ jobs:
           kubectl wait --for=condition=ResolvedRefs=False adcconfig/orphan --timeout=90s
           test "$(kubectl get adcconfig orphan -o jsonpath='{.status.conditions[?(@.type=="ResolvedRefs")].reason}')" = NoBackendRef
           configs=$(curl -fsS -H "X-API-KEY: ${ADC_TOKEN}" http://127.0.0.1:19180/apisix/admin/configs)
-          ! grep -q '"name":"orphan"' <<< "$configs"
+          if grep -q '"name":"orphan"' <<< "$configs"; then
+            echo "The orphan service is still on the gateway"
+            exit 1
+          fi
 
       - name: An ingress is translated and a foreign one is not
         run: |
@@ -286,7 +289,10 @@ jobs:
             sleep 2
           done
           test -n "$ok"
-          ! grep -q 'default_foreign' <<< "$configs"
+          if grep -q 'default_foreign' <<< "$configs"; then
+            echo "Foreign Ingress configuration was pushed"
+            exit 1
+          fi
           for _ in $(seq 1 15); do
             kubectl get events --field-selector involvedObject.name=mine,reason=Synced -o name | grep -q . && exit 0
             sleep 2
