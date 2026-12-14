@@ -1,9 +1,9 @@
 //! The watchers that feed the translation.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use futures::StreamExt;
 use k8s_openapi::api::core::v1::{Secret, Service};
@@ -77,15 +77,49 @@ impl Interest {
         self.services.contains(&name_of(&service.metadata))
     }
 
-    /// A slice belongs to the Service named by its label.
-    pub fn slice(&self, slice: &EndpointSlice) -> bool {
-        let owner = slice.metadata.labels.as_ref().and_then(|labels| labels.get("kubernetes.io/service-name"));
-        owner.is_some_and(|owner| self.services.contains(&(slice.metadata.namespace.clone().unwrap_or_default(), owner.clone())))
-    }
-
     pub fn secret(&self, secret: &Secret) -> bool {
         self.secrets.contains(&name_of(&secret.metadata))
     }
+}
+
+/// Wakes for a slice of a referenced Service, and for a slice that was one and has been relabelled or
+/// deleted. An event carries only the new object, so the Service each slice belonged to is remembered.
+pub fn slice_wake(interest: Arc<RwLock<Interest>>) -> Wake<EndpointSlice> {
+    let owners: Mutex<HashMap<Name, String>> = Mutex::new(HashMap::new());
+    let owner_of = |slice: &EndpointSlice| slice.metadata.labels.as_ref().and_then(|labels| labels.get("kubernetes.io/service-name")).cloned();
+    Arc::new(move |event| {
+        let referenced = |slice: &EndpointSlice, owner: &Option<String>| {
+            let namespace = slice.metadata.namespace.clone().unwrap_or_default();
+            owner.as_ref().is_some_and(|owner| interest.read().is_ok_and(|held| held.services.contains(&(namespace, owner.clone()))))
+        };
+        let Ok(mut owners) = owners.lock() else { return true };
+        match event {
+            watcher::Event::Apply(slice) => {
+                let (key, now) = (name_of(&slice.metadata), owner_of(slice));
+                let before = match &now {
+                    Some(owner) => owners.insert(key, owner.clone()),
+                    None => owners.remove(&key),
+                };
+                let was = before.is_some_and(|owner| referenced(slice, &Some(owner)));
+                was || referenced(slice, &now)
+            }
+            watcher::Event::Delete(slice) => {
+                let was = owners.remove(&name_of(&slice.metadata));
+                referenced(slice, &was) || referenced(slice, &owner_of(slice))
+            }
+            watcher::Event::InitApply(slice) => {
+                if let Some(owner) = owner_of(slice) {
+                    owners.insert(name_of(&slice.metadata), owner);
+                }
+                false
+            }
+            watcher::Event::Init => {
+                owners.clear();
+                false
+            }
+            watcher::Event::InitDone => true,
+        }
+    })
 }
 
 fn name_of(meta: &k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta) -> Name {
@@ -201,7 +235,7 @@ pub async fn start(client: &Client, notify: &Arc<Notify>) -> Result<(Stores, Vec
         notify.clone(),
         "EndpointSlice",
         keep,
-        only_when(move |slice: &EndpointSlice| watched.read().is_ok_and(|held| held.slice(slice))),
+        slice_wake(watched),
     );
     let watched = interest.clone();
     let (secrets, e) = spawn(
@@ -263,17 +297,52 @@ mod tests {
         let service = |ns: &str, n: &str| -> Service { serde_json::from_value(json!({ "metadata": { "name": n, "namespace": ns } })).unwrap() };
         assert!(interest.service(&service("ns", "api")));
         assert!(!interest.service(&service("ns", "other")) && !interest.service(&service("elsewhere", "api")));
-        let slice = |ns: &str, owner: Option<&str>| -> EndpointSlice {
-            let labels = owner.map(|o| json!({ "kubernetes.io/service-name": o })).unwrap_or(json!({}));
-            serde_json::from_value(json!({ "metadata": { "name": "s", "namespace": ns, "labels": labels }, "addressType": "IPv4", "endpoints": [] })).unwrap()
-        };
-        assert!(interest.slice(&slice("ns", Some("api"))));
-        assert!(!interest.slice(&slice("ns", Some("other"))) && !interest.slice(&slice("ns", None)));
-        assert!(!interest.slice(&slice("elsewhere", Some("api"))), "the namespace counts");
         assert!(!interest.secret(&secret(&["tls.crt"])));
         let mut cert = secret(&[]);
         cert.metadata.name = Some("cert".into());
         assert!(interest.secret(&cert));
+    }
+
+    fn slice_of(name: &str, owner: &str) -> EndpointSlice {
+        serde_json::from_value(json!({
+            "metadata": { "name": name, "namespace": "ns", "labels": { "kubernetes.io/service-name": owner } },
+            "addressType": "IPv4",
+            "endpoints": [],
+        }))
+        .unwrap()
+    }
+
+    fn slice_interest() -> Arc<RwLock<Interest>> {
+        Arc::new(RwLock::new(interest_of(&[ingress(json!({
+            "defaultBackend": { "service": { "name": "api", "port": { "number": 80 } } },
+        }))])))
+    }
+
+    #[test]
+    fn a_slice_that_leaves_a_referenced_service_wakes_the_loop_once() {
+        let wake = slice_wake(slice_interest());
+        assert!(wake(&watcher::Event::Apply(slice_of("s", "api"))));
+        assert!(wake(&watcher::Event::Apply(slice_of("s", "other"))), "the slice left api");
+        assert!(!wake(&watcher::Event::Apply(slice_of("s", "other"))), "it has been elsewhere since");
+        assert!(wake(&watcher::Event::Apply(slice_of("s", "api"))), "and now it joins api");
+    }
+
+    #[test]
+    fn a_slice_listed_at_startup_is_remembered_for_a_later_relabel() {
+        let wake = slice_wake(slice_interest());
+        assert!(!wake(&watcher::Event::Init));
+        assert!(!wake(&watcher::Event::InitApply(slice_of("s", "api"))));
+        assert!(wake(&watcher::Event::InitDone));
+        assert!(wake(&watcher::Event::Apply(slice_of("s", "other"))));
+    }
+
+    #[test]
+    fn a_deleted_slice_wakes_only_for_a_referenced_service_and_is_forgotten() {
+        let wake = slice_wake(slice_interest());
+        assert!(wake(&watcher::Event::Apply(slice_of("s", "api"))));
+        assert!(wake(&watcher::Event::Delete(slice_of("s", "api"))));
+        assert!(!wake(&watcher::Event::Delete(slice_of("t", "other"))));
+        assert!(!wake(&watcher::Event::Apply(slice_of("s", "other"))), "nothing remembers s as api after its deletion");
     }
 
     #[test]
