@@ -265,11 +265,11 @@ fn ingress_report(input: &IngressInput, merged: &merge::MergeResult, outcome: Op
         Some(Outcome::Synced { quarantine } | Outcome::Skipped { quarantine } | Outcome::Rejected { quarantine, .. }) => Some(quarantine),
         None => None,
     };
-    for (key, entry) in held.into_iter().flat_map(|q| q.entries()) {
+    for (key, _) in held.into_iter().flat_map(|q| q.entries()) {
         let owned = merged.owners.get(key).is_some_and(|owner| status::same(owner, &input.source));
         let asked = key.resource_type == adc_sdk::ResourceType::Ssl && input.ssl_ids.contains(&key.id);
         if owned || asked {
-            issues.push(Issue::new("Quarantined", format!("{} {} is quarantined: {}", key.resource_type, key.id, entry.message)));
+            issues.push(Issue::new("Quarantined", format!("{} {} is quarantined, the controller log has the details", key.resource_type, key.id)));
         }
     }
     if let Some(Outcome::Rejected { .. }) = outcome {
@@ -1235,6 +1235,23 @@ mod tests {
         let report = run_with(&ctx, &[], &snapshot, &mut States::new(), Force::None).await;
         assert_eq!(report.ingress.len(), 2);
         assert!(report.ingress.iter().all(|r| !r.synced && r.issues.iter().any(|i| i.reason == "BackendRejected")));
+    }
+
+    #[tokio::test]
+    async fn gateway_validation_text_never_reaches_a_quarantine_issue() {
+        let (backend, ctx) = setup(Scripted::new(), BackendType::Apisix);
+        backend.on_validate(|events| {
+            let mut result = invalid_for(events, &[WEB_SERVICE]);
+            for error in &mut result.errors {
+                error.error = "rejected by http://gw.internal:9180 with secret-body".into();
+            }
+            Ok(result)
+        });
+        let snapshot = cluster(vec![web_ingress("web", "ours", 1)], &["10.0.0.1"]);
+        let report = run_with(&ctx, &[], &snapshot, &mut States::new(), Force::None).await;
+        let issue = report.ingress[0].issues.iter().find(|i| i.reason == "Quarantined").expect("the resource is quarantined");
+        assert!(!issue.message.contains("gw.internal") && !issue.message.contains("secret-body"), "{}", issue.message);
+        assert!(issue.message.contains("is quarantined"), "{}", issue.message);
     }
 
     #[tokio::test]
