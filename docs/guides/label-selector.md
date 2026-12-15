@@ -31,13 +31,12 @@ Remote filtering applies to top-level resource collections that carry labels, su
 
 - `services`
 - `consumers`
-- `consumer_groups`
 - `ssls`
 - other label-bearing top-level resource collections supported by the backend
 
 Remote filtering does not apply to `global_rules` or `plugin_metadata`. These resources are keyed by plugin name and are treated as global configuration.
 
-For API7 Enterprise, ADC passes label filters to the Admin API for top-level resources. For each matching service, ADC fetches its routes or stream routes without applying the selector again. A matching consumer group includes its nested consumers.
+For API7 Enterprise, ADC passes label filters to the Admin API for top-level resources. For each matching service, ADC fetches its routes or stream routes without applying the selector again.
 
 With the `apisix` backend, ADC sends the selector on separate requests for services, routes, stream routes, and upstreams. It also checks the labels on the assembled configuration locally. Check the labels on related resources before relying on a filtered inventory.
 

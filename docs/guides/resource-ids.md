@@ -1,6 +1,6 @@
 # Resource IDs
 
-ADC matches local resources to remote resources by resource ID. Names are used to generate IDs only when an explicit `id` is not present in the local configuration.
+ADC matches local resources to remote resources by resource ID. ADC normally uses the explicit `id` in the local configuration and generates an ID from the name when it is absent. Check the resulting IDs in `diff.yaml`, especially when adopting a service and its routes.
 
 This matters most when adopting resources that already exist on the backend. A resource created through a UI or Admin API may have a server-generated ID that does not match the ID ADC would derive from its name. If ADC cannot match the IDs, it treats the local resource and remote resource as different resources.
 
