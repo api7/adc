@@ -97,34 +97,31 @@ global_rules:
 
 ## Variables
 
-ADC supports three variable syntaxes. Each one is resolved by a different component and at a different time.
+When a value contains a variable, first decide whether ADC should substitute it while reading the file or the gateway should receive it for runtime evaluation.
 
-The supported ADC versions vary by syntax:
-
-| Syntax    | Resolved by | Minimum ADC version |
-| --------- | ----------- | ------------------- |
-| `$env://` | Data plane  | v0.12.1             |
-| `${ENV}`  | ADC         | v0.12.0             |
-| `${...}`  | Data plane  | v0.19.1             |
+| Intent | YAML value |
+| --- | --- |
+| Read an environment variable where ADC runs | `'${API_KEY}'` |
+| Read an environment variable on the data plane | `'$env://API_KEY'` |
+| Pass a literal expression through ADC to the gateway | `'\${remote_addr}'` |
 
 ### Data Plane Environment Variables (`$env://`)
 
-Use `$env://` to reference environment variables on the data plane instance at runtime. This is useful for values that differ across gateway instances or environments:
+For fields that support environment references, ADC passes `$env://` through to the gateway. For example, to resolve a `key-auth` credential on Apache APISIX, make `API_KEY` available to each gateway worker.
 
 ```yaml
-services:
-  - name: my-service
-    upstream:
-      nodes:
-        - host: $env://UPSTREAM_HOST
-          port: 80
+consumers:
+  - username: api-user
+    credentials:
+      - name: api-key
+        type: key-auth
+        config:
+          key: '$env://API_KEY'
 ```
-
-The variable is resolved by the gateway when the configuration is loaded, not by ADC.
 
 ### ADC Environment Variables (`${ENV}`)
 
-Use `${ENV}` for variables resolved by ADC while it loads the configuration file. This is useful for externalizing secrets or environment-specific values:
+ADC 0.12.0 and later substitute `${NAME}` in string values when the name contains only ASCII letters, digits, and underscores. An unset variable becomes an empty string. Set the required variables in the environment where ADC runs before loading the file.
 
 ```yaml
 consumers:
@@ -136,31 +133,24 @@ consumers:
           key: ${API_KEY}
 ```
 
-Set the environment variable before running ADC:
-
-```bash
-export API_KEY="<api-key>"
-adc sync -f adc.yaml
-```
-
-Use `\${VAR_NAME}` to escape a literal `${VAR_NAME}` and prevent ADC from interpolating it.
+Check that `API_KEY` is set before previewing the configuration. Keep the resulting `diff.yaml` private because it can contain the resolved value.
 
 ### Built-in Variables (`${...}`)
 
-Use `${...}` to reference built-in variables that the gateway evaluates per request.
-
-Dotted gateway variables can be written directly because ADC does not treat them as ADC environment variables.
+ADC 0.19.1 and later support escaping expressions such as `${remote_addr}` for plugin fields that accept gateway variables. In YAML, use a single-quoted string to preserve the backslash. For example, this route or service plugin uses the client IP as its rate-limit key.
 
 ```yaml
 plugins:
   limit-count:
-    count: '${http_x_user_info.low_rate_limit}'
-    key: '${http_x_user_info.rate_limit_key}'
+    count: 10
     time_window: 60
-    key_type: var
+    key_type: var_combination
+    key: '\${remote_addr}'
 ```
 
-For literal variable names that match the ADC environment variable syntax, such as `${HOST}`, use `\${HOST}` to prevent ADC from interpolating them.
+Run `adc diff` before syncing. For a new or changed plugin, check that the proposed key in `diff.yaml` is `${remote_addr}`. The gateway resolves it when processing the request.
+
+A name containing a dot, such as `${http_x_user_info.low_rate_limit}`, does not match ADC's environment variable syntax. ADC passes it through without an escape.
 
 ## Schema Reference
 
@@ -258,7 +248,7 @@ global_rules:
 
 API7's Admin API only accepts a global rule that holds one plugin and whose ID is that plugin's name, so rules written through it are always compliant.
 
-`adc diff` and `adc sync` delete every placeholder from the backend, whether or not the local file declares any global rules, and create or update the compliant rules declared locally. Do not copy a placeholder entry into a configuration file, since its key is a rule ID rather than a plugin name.
+When global rules are in scope, `adc diff` shows a proposed deletion for each placeholder, even if the local file omits global rules. `adc sync` applies those deletions and creates or updates the compliant rules declared locally. Do not copy a placeholder entry into a configuration file, since its key is a rule ID rather than a plugin name.
 
 ### Plugin Metadata
 

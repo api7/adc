@@ -37,13 +37,32 @@ For resources that ADC created and continues to manage, you normally do not need
 
 Labels do not contribute to generated IDs. In a shared API7 Enterprise gateway group, check for conflicts before the first sync or after changing names, IDs, or selectors.
 
-1. Run `adc diff -f team-b.yaml --backend api7ee --label-selector team=b --include-resource-type service` with the same gateway group and resource filters you plan to sync. In `diff.yaml`, check the resource type and `resourceId` of each proposed create. For nested events, also check `parentId` when present.
-2. With permission to read the whole group, run `adc dump --backend api7ee --with-id -o inventory.yaml` against the same group without a selector. Use a new, private file. If access is limited, ask the group administrator to check the IDs. For named upstreams, have the administrator verify the IDs directly under the parent service. A failed upstream listing can leave them out of an otherwise successful export.
-3. Compare the proposed IDs with the exported IDs for the same resource type. If another team owns a matching ID, stop and agree on ownership before syncing.
+### Compare the Preview with the Inventory
 
-To keep two services named `catalog`, assign distinct, stable IDs such as `catalog-a` and `catalog-b`. If both have a route named `list`, give those routes distinct IDs too. Changing only the service ID leaves the generated route ID unchanged because it uses both names. Choose distinct hosts or paths so requests reach the intended service. Run the filtered diff again and verify the new IDs.
+For example, suppose team B wants to create a service named `catalog`. Configure the [API7 Enterprise backend](./workflow.md#configure-the-backend) and preview the same file and scope that team B will sync.
 
-To take over an existing service instead, [preserve its exported IDs](#adopt-existing-resources) and coordinate the selector change with its previous owner. If the new selector hides the original service, ADC can propose a create and recalculate nested IDs. Check the service ID and compare each nested event’s `resourceId` and `parentId` with the export. Stop if any target differs from the resource you intend to adopt.
+```bash
+adc diff -f team-b.yaml --backend api7ee --label-selector team=b --include-resource-type service
+```
+
+Check each proposed create in `diff.yaml`. The terminal summary shows names. The file also includes `resourceId` and, for nested events, `parentId`.
+
+With read access to the whole gateway group, export the current IDs without a selector. Use a new, private file and keep it separate from the file you sync.
+
+```bash
+adc dump --backend api7ee --with-id -o inventory.yaml
+```
+
+Compare each proposed ID with the exported IDs of the same resource type. If your access is limited, ask the group administrator to check the IDs. For named upstreams, have the administrator verify IDs directly under the parent service. A failed upstream listing can leave them out of an otherwise successful export.
+
+### Resolve an ID Conflict
+
+If another team owns a matching ID, agree on ownership before syncing.
+
+- **Keep both services.** Use separate runs for services with the same name. ADC rejects duplicate service names in one input set, even with explicit IDs. Assign distinct IDs such as `catalog-a` and `catalog-b`. If both services have a route named `list`, give those routes distinct IDs too. Generated route IDs use the service and route names, so changing only the service ID leaves the route ID unchanged. Choose distinct hosts or paths to route traffic.
+- **Transfer ownership.** Coordinate the selector change with the previous owner and [preserve the exported IDs](#adopt-existing-resources). If the new selector hides the original service, ADC can propose a create and recalculate nested IDs.
+
+Run the filtered diff again. Verify the service ID and each nested event's `resourceId` and `parentId` against the intended targets. Stop if any differ.
 
 ## Rename Behavior
 
@@ -58,21 +77,21 @@ To rename a resource without changing its backend ID:
 
 ## Adopt Existing Resources
 
-Before pointing ADC at resources that were created outside ADC, export the current backend state with IDs:
+To manage resources created through a UI or Admin API, export them to a new, private file. Keep the `id` fields so ADC can match each resource to its existing backend ID.
 
 ```bash
-adc dump --with-id -o adc.yaml
+adc dump --with-id -o baseline.yaml
 ```
 
-Then confirm that ADC sees no changes:
+Compare the export with the same backend. Disable automatic labeling for this comparison to [preserve existing labels](./label-selector.md#preserve-existing-labels).
 
 ```bash
-adc diff -f adc.yaml
+adc diff -f baseline.yaml --no-managed-by-label
 ```
 
-If the diff is empty, commit the file and use it as the starting point for ADC-managed configuration.
+An empty `diff.yaml` list means ADC found no changes. Investigate any proposed replacements before syncing. If you intend to manage only part of the export, isolate those resources in a separate file and repeat the comparison with the intended [scope](./label-selector.md).
 
-Keep the exported `id` fields. Removing them later can cause ADC to fall back to generated IDs and replace the resources on the next sync.
+Keep credentials out of version control. Replace secret values with [environment variable references](../reference/configuration.md#variables) before committing the configuration and check the diff again with those variables set.
 
 ## Related
 
