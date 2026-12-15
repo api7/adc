@@ -37,13 +37,13 @@ For resources that ADC created and continues to manage, you normally do not need
 
 Labels do not contribute to generated IDs. In a shared API7 Enterprise gateway group, check for conflicts before the first sync or after changing names, IDs, or selectors.
 
-1. Run `adc diff -f team-b.yaml --label-selector team=b --include-resource-type service` with the same gateway group and resource filters you plan to sync. In `diff.yaml`, check the resource type and `resourceId` of each proposed create. For nested events, also check `parentId` when present.
-2. With permission to read the whole group, run `adc dump --with-id -o inventory.yaml` against the same group without a selector. Keep the export private. If your access is limited, ask the group administrator to check the IDs before proceeding.
+1. Run `adc diff -f team-b.yaml --backend api7ee --label-selector team=b --include-resource-type service` with the same gateway group and resource filters you plan to sync. In `diff.yaml`, check the resource type and `resourceId` of each proposed create. For nested events, also check `parentId` when present.
+2. With permission to read the whole group, run `adc dump --backend api7ee --with-id -o inventory.yaml` against the same group without a selector. Use a new, private file. If access is limited, ask the group administrator to check the IDs. For named upstreams, have the administrator verify the IDs directly under the parent service. A failed upstream listing can leave them out of an otherwise successful export.
 3. Compare the proposed IDs with the exported IDs for the same resource type. If another team owns a matching ID, stop and agree on ownership before syncing.
 
 To keep two services named `catalog`, assign distinct, stable IDs such as `catalog-a` and `catalog-b`. If both have a route named `list`, give those routes distinct IDs too. Changing only the service ID leaves the generated route ID unchanged because it uses both names. Choose distinct hosts or paths so requests reach the intended service. Run the filtered diff again and verify the new IDs.
 
-To take over an existing service instead, [preserve its exported IDs](#adopt-existing-resources) and coordinate the selector change with its previous owner.
+To take over an existing service instead, [preserve its exported IDs](#adopt-existing-resources) and coordinate the selector change with its previous owner. If the new selector hides the original service, ADC can propose a create and recalculate nested IDs. Check the service ID and compare each nested event’s `resourceId` and `parentId` with the export. Stop if any target differs from the resource you intend to adopt.
 
 ## Rename Behavior
 
