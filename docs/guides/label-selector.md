@@ -2,19 +2,19 @@
 
 `--label-selector` scopes ADC operations to resources with matching labels. Use it when multiple teams, applications, or CI pipelines manage separate parts of the same backend.
 
-Without a selector, `adc sync` reconciles all resources in the command scope. If team A and team B sync separate files to the same backend without partitioning, one team can accidentally delete the other team's resources. A selector prevents that by making each run see only its own labeled resources.
+Without a selector, `adc sync` reconciles all resources in the command scope. If team A and team B sync separate files to the same backend without partitioning, one team can accidentally delete the other team's resources. A selector excludes nonmatching services from the deletion list. Two teams can still write to the same service if they use the same ID.
 
 ## Basic Usage
 
 ```bash
-adc sync -f team-a.yaml --label-selector team=a
+adc sync -f team-a.yaml --label-selector team=a --include-resource-type service
 ```
 
 You can provide multiple labels in one flag or repeat the flag:
 
 ```bash
-adc sync -f catalog.yaml --label-selector team=catalog,env=prod
-adc sync -f catalog.yaml --label-selector team=catalog --label-selector env=prod
+adc sync -f catalog.yaml --label-selector team=catalog,env=prod --include-resource-type service
+adc sync -f catalog.yaml --label-selector team=catalog --label-selector env=prod --include-resource-type service
 ```
 
 Matching uses exact string equality. Multiple labels are combined with AND, so a resource must match every key-value pair to be included.
@@ -46,7 +46,7 @@ ADC also applies the selector to the local file. It merges the selector labels i
 For example, this command:
 
 ```bash
-adc sync -f catalog.yaml --label-selector team=catalog
+adc sync -f catalog.yaml --label-selector team=catalog --include-resource-type service
 ```
 
 turns a local service like this:
@@ -81,22 +81,22 @@ This behavior keeps future runs stable. Resources created under a selector remai
 
 ## Share One Backend Across Teams
 
-Team A and team B can manage separate files against the same backend:
+In an API7 Enterprise gateway group, two services named `catalog` get the same generated ID even if one team selects `team=a` and the other selects `team=b`. Team B's diff can show a create because it excludes team A's service. If team B has write access, syncing that ID can overwrite team A's service.
+
+Before syncing, [check the target IDs](./resource-ids.md#check-ids-across-label-selectors). The following example assumes that the teams use distinct IDs and that each file includes all services and routes owned by that team.
 
 ```bash
 # Team A
-adc sync -f team-a.yaml --label-selector team=a
+adc sync -f team-a.yaml --label-selector team=a --include-resource-type service
 
 # Team B
-adc sync -f team-b.yaml --label-selector team=b
+adc sync -f team-b.yaml --label-selector team=b --include-resource-type service
 ```
-
-Team A sees and reconciles only resources labeled `team=a`. Team B sees and reconciles only resources labeled `team=b`.
 
 To inspect one partition:
 
 ```bash
-adc dump -o team-a.yaml --label-selector team=a
+adc dump --with-id -o team-a-inventory.yaml --label-selector team=a --include-resource-type service
 ```
 
 ## Important Limits

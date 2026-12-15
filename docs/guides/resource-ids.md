@@ -33,6 +33,18 @@ When no explicit `id` is set, ADC derives IDs deterministically.
 
 For resources that ADC created and continues to manage, you normally do not need to write IDs by hand. ADC will generate the same ID from the same names on every run.
 
+## Check IDs Across Label Selectors
+
+Labels do not contribute to generated IDs. In a shared API7 Enterprise gateway group, check for conflicts before the first sync or after changing names, IDs, or selectors.
+
+1. Run `adc diff -f team-b.yaml --label-selector team=b --include-resource-type service` with the same gateway group and resource filters you plan to sync. In `diff.yaml`, check the resource type and `resourceId` of each proposed create. For nested events, also check `parentId` when present.
+2. With permission to read the whole group, run `adc dump --with-id -o inventory.yaml` against the same group without a selector. Keep the export private. If your access is limited, ask the group administrator to check the IDs before proceeding.
+3. Compare the proposed IDs with the exported IDs for the same resource type. If another team owns a matching ID, stop and agree on ownership before syncing.
+
+To keep two services named `catalog`, assign distinct, stable IDs such as `catalog-a` and `catalog-b`. If both have a route named `list`, give those routes distinct IDs too. Changing only the service ID leaves the generated route ID unchanged because it uses both names. Choose distinct hosts or paths so requests reach the intended service. Run the filtered diff again and verify the new IDs.
+
+To take over an existing service instead, [preserve its exported IDs](#adopt-existing-resources) and coordinate the selector change with its previous owner.
+
 ## Rename Behavior
 
 If a resource uses a generated ID, renaming it changes the generated ID. ADC will treat that as deleting the old resource and creating a new one.
