@@ -60,7 +60,9 @@ adc diff \
 
 ADC applies the selector labels to local resources in memory. Use the same selector and resource filters for `validate`, `diff`, `sync`, exports, and scheduled drift checks. Keep each service and its routes under one owner.
 
-For API7 Enterprise, also set the target gateway group with `ADC_GATEWAY_GROUP` or `--gateway-group`. If you omit it, ADC uses `default`. When teams share a group, [check IDs across selectors](./resource-ids.md#check-ids-across-label-selectors). A filtered create can overwrite another team's resource with the same ID.
+For API7 Enterprise, also set the target gateway group with `ADC_GATEWAY_GROUP` or `--gateway-group`. If you omit it, ADC uses `default`.
+
+On shared APISIX backends and API7 Enterprise gateway groups, [check IDs across selectors](./resource-ids.md#check-ids-across-label-selectors). A filtered create can overwrite another team's resource with the same ID.
 
 By default, ADC adds `managed-by: adc` to supported local resources. This label does not restrict which remote resources ADC compares. See [Label Selector](./label-selector.md) for backend differences and how to preserve existing labels.
 
@@ -107,7 +109,7 @@ adc diff \
 
 `validate` asks the backend to check the proposed resources without applying them. It requires API7 Enterprise 3.9.10 or later, or Apache APISIX 3.17 or later. For earlier releases of the etcd-backed APISIX Admin API, skip `validate`. `diff` prints a summary and writes the complete machine-readable plan to `diff.yaml`. Upload `diff.yaml` as a CI artifact so reviewers can inspect creates, updates, and deletions.
 
-`diff.yaml` is the complete plan, not a summary. Its `oldValue` and `newValue` fields carry the full resource bodies, which can include consumer keys and other secrets in plugin configuration. Treat it as sensitive: publish it only as a protected artifact that is readable by the people who may approve deployments, give it a short retention period, or redact secret-bearing fields before publishing. The same rule applies to every other `diff.yaml` upload in this guide.
+The `oldValue` and `newValue` fields in `diff.yaml` can contain consumer keys and other secrets. Keep the complete plan in a protected artifact with restricted access and a short retention period. If you share a redacted copy for discussion, retain the original for approval and deployment checks.
 
 ADC has no apply-plan command. Reviewers inspect `diff.yaml`; they do not apply that file. `adc diff` also exits successfully when it finds differences. If a policy requires the job to fail on drift, inspect `diff.yaml` explicitly as shown in [Detect Drift](#detect-drift).
 
@@ -155,7 +157,7 @@ adc diff \
   --label-selector team=catalog,env=production
 ```
 
-Compare the new `diff.yaml` with the approved artifact. If the changes differ, stop and review the new plan. When the changes match, deploy with the same options.
+Compare the complete plans in a protected job. Redacted copies can hide changes to credentials. If the approved original is unavailable or the changes differ, stop and have an authorized reviewer approve the complete new plan before deploying. Use the same options for the sync.
 
 ```bash
 adc sync \

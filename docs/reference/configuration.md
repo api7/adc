@@ -248,7 +248,7 @@ global_rules:
 
 API7's Admin API only accepts a global rule that holds one plugin and whose ID is that plugin's name, so rules written through it are always compliant.
 
-When global rules are in scope, `adc diff` shows a proposed deletion for each placeholder, even if the local file omits global rules. `adc sync` applies those deletions and creates or updates the compliant rules declared locally. Do not copy a placeholder entry into a configuration file, since its key is a rule ID rather than a plugin name.
+When global rules are in scope, check each placeholder ID in `adc diff`. ADC proposes a deletion if the ID is absent from the local configuration, even when the file omits all global rules. If a local rule has the same ID, ADC can propose an update that replaces the existing plugins. Review both operations before running `adc sync`. Do not copy a placeholder entry into a configuration file, since its key is a rule ID rather than a plugin name.
 
 ### Plugin Metadata
 

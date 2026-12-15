@@ -31,7 +31,7 @@ A selector can match labeled services, consumers, and SSL certificates. If an in
 
 For API7 Enterprise, ADC passes label filters to the Admin API for top-level resources. For each matching service, ADC fetches its routes or stream routes without applying the selector again.
 
-With the `apisix` backend, ADC sends the selector on separate requests for services, routes, stream routes, and upstreams. It also checks the labels on the assembled configuration locally. Check the labels on related resources before relying on a filtered inventory.
+With the `apisix` backend, ADC sends the selector on separate requests for services, routes, stream routes, and upstreams. ADC rechecks service, consumer, and SSL certificate labels locally. For routes, stream routes, and upstreams, it relies on server-side filtering. Verify the returned resources and [check IDs against an unfiltered inventory](./resource-ids.md#check-ids-across-label-selectors) before syncing.
 
 ## How Local Label Injection Works
 
@@ -74,7 +74,7 @@ Preview team B's changes, then [check the target IDs](./resource-ids.md#check-id
 adc diff -f team-b.yaml --backend api7ee --label-selector team=b --include-resource-type service
 ```
 
-If you change any IDs, rerun the diff. Once the preview matches your intended changes, sync with the same options.
+If you change any IDs, rerun the diff and compare the new targets with a fresh unfiltered inventory. Once the preview matches your intended changes, sync with the same options.
 
 ```bash
 adc sync -f team-b.yaml --backend api7ee --label-selector team=b --include-resource-type service

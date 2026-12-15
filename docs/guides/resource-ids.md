@@ -35,25 +35,35 @@ For resources that ADC created and continues to manage, you normally do not need
 
 ## Check IDs Across Label Selectors
 
-Labels do not contribute to generated IDs. In a shared API7 Enterprise gateway group, check for conflicts before the first sync or after changing names, IDs, or selectors.
+Labels do not contribute to generated IDs. On a shared Apache APISIX backend or in a shared API7 Enterprise gateway group, check for conflicts before the first sync and after changing names, IDs, or selectors.
 
 ### Compare the Preview with the Inventory
 
-For example, suppose team B wants to create a service named `catalog`. Configure the [API7 Enterprise backend](./workflow.md#configure-the-backend) and preview the same file and scope that team B will sync.
+[Configure the backend](./workflow.md#configure-the-backend) and use the same target throughout the comparison. For example, team B wants to create a service named `catalog`. Preview the file with the filters you intend to use for the sync.
+
+For API7 Enterprise, select services and their routes in the target gateway group.
 
 ```bash
 adc diff -f team-b.yaml --backend api7ee --label-selector team=b --include-resource-type service
 ```
 
-Check each proposed create in `diff.yaml`. The terminal summary shows names. The file also includes `resourceId` and, for nested events, `parentId`.
-
-With read access to the whole gateway group, export the current IDs without a selector. Use a new, private file and keep it separate from the file you sync.
+For Apache APISIX, include all matching resources owned by the team and exclude global settings. A service-only filter can omit routes and upstreams.
 
 ```bash
-adc dump --backend api7ee --with-id -o inventory.yaml
+adc diff -f team-b.yaml --backend apisix --label-selector team=b \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata
 ```
 
-Compare each proposed ID with the exported IDs of the same resource type. If your access is limited, ask the group administrator to check the IDs. For named upstreams, have the administrator verify IDs directly under the parent service. A failed upstream listing can leave them out of an otherwise successful export.
+Check each proposed create in `diff.yaml`. The terminal summary shows names. The file also includes `resourceId` and, for nested events, `parentId`.
+
+Export the current IDs from the same target without a selector or resource filters. The command uses the backend, server, and gateway group from your environment. Use a new, private output file and keep it separate from the file you sync.
+
+```bash
+adc dump --with-id -o inventory.yaml
+```
+
+Compare each proposed ID with the exported IDs of the same resource type. If your access is limited, ask an administrator to check the IDs. For API7 Enterprise named upstreams, have the administrator verify IDs directly under the parent service. A failed upstream listing can leave them out of an otherwise successful export.
 
 ### Resolve an ID Conflict
 
@@ -62,7 +72,7 @@ If another team owns a matching ID, agree on ownership before syncing.
 - **Keep both services.** Use separate runs for services with the same name. ADC rejects duplicate service names in one input set, even with explicit IDs. Assign distinct IDs such as `catalog-a` and `catalog-b`. If both services have a route named `list`, give those routes distinct IDs too. Generated route IDs use the service and route names, so changing only the service ID leaves the route ID unchanged. Choose distinct hosts or paths to route traffic.
 - **Transfer ownership.** Coordinate the selector change with the previous owner and [preserve the exported IDs](#adopt-existing-resources). If the new selector hides the original service, ADC can propose a create and recalculate nested IDs.
 
-Run the filtered diff again. Verify the service ID and each nested event's `resourceId` and `parentId` against the intended targets. Stop if any differ.
+After changing IDs, rerun the filtered diff and repeat the unfiltered export to a new file. Compare every proposed `resourceId` and nested `parentId` against the fresh inventory. Check that new resources have unused IDs and that transfers target exactly the resources agreed with the previous owner. Stop if any conflict remains.
 
 ## Rename Behavior
 
@@ -82,6 +92,8 @@ To manage resources created through a UI or Admin API, export them to a new, pri
 ```bash
 adc dump --with-id -o baseline.yaml
 ```
+
+For API7 Enterprise, have a gateway group administrator verify each service's named upstreams against the export. A failed listing can omit upstreams from both the dump and the preview. If the listing succeeds during sync, ADC can delete the missing upstreams. Resolve discrepancies and export again before proceeding.
 
 Compare the export with the same backend. Disable automatic labeling for this comparison to [preserve existing labels](./label-selector.md#preserve-existing-labels).
 

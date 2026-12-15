@@ -87,6 +87,8 @@ When [adopting existing resources](docs/guides/resource-ids.md#adopt-existing-re
 adc dump --with-id -o adc.yaml
 ```
 
+For API7 Enterprise, ask the gateway group administrator to verify that the export includes each service's named upstreams before using it for adoption. A successful dump can omit them if the upstream listing fails.
+
 ### Show the Difference between Local and Remote Configuration
 
 The `diff` command compares the configuration in the specified ADC configuration file with the current configuration of the backend:
