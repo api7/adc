@@ -222,6 +222,27 @@ fn a_failing_command_still_exports_its_root_span_before_it_exits() {
 }
 
 #[test]
+fn a_trace_file_receives_the_root_span_as_one_json_line() {
+    let dir = scratch_dir("trace_file");
+    let file = write_file(&dir, "adc.yaml", VALID_CONFIG);
+    let trace = dir.join("trace.jsonl");
+
+    let output = command(&dir)
+        .args(["lint", "-f", file.to_str().unwrap()])
+        .env("ADC_TRACE_FILE", &trace)
+        .output()
+        .expect("failed to run the adc binary");
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = std::fs::read_to_string(&trace).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    let value: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    let spans = &value["resourceSpans"][0]["scopeSpans"][0]["spans"];
+    assert!(spans.as_array().unwrap().iter().any(|span| span["name"] == "adc lint"), "{text}");
+}
+
+#[test]
 fn an_unreachable_trace_endpoint_changes_neither_output_nor_exit_code() {
     let dir = scratch_dir("trace_unreachable");
     let file = write_file(&dir, "adc.yaml", VALID_CONFIG);

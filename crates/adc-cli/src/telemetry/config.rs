@@ -5,11 +5,14 @@
 pub(crate) struct ExportConfig {
     /// Export to an OTLP endpoint over HTTP.
     pub otlp: bool,
+    /// Append OTLP JSON Lines to this file.
+    pub file: Option<std::path::PathBuf>,
 }
 
 impl ExportConfig {
     /// `get` reads one environment variable. `OTEL_SDK_DISABLED=true` turns
-    /// every exporter off.
+    /// every exporter off. `ADC_TRACE_FILE` is the only variable not defined
+    /// by OpenTelemetry.
     pub(crate) fn from_env(get: impl Fn(&str) -> Option<String>) -> Self {
         let present = |key: &str| get(key).is_some_and(|value| !value.trim().is_empty());
         if get("OTEL_SDK_DISABLED").is_some_and(|value| value.trim().eq_ignore_ascii_case("true")) {
@@ -18,6 +21,9 @@ impl ExportConfig {
         Self {
             otlp: present("OTEL_EXPORTER_OTLP_ENDPOINT")
                 || present("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
+            file: get("ADC_TRACE_FILE")
+                .filter(|path| !path.trim().is_empty())
+                .map(Into::into),
         }
     }
 }
@@ -50,6 +56,21 @@ mod tests {
     #[test]
     fn an_empty_endpoint_leaves_the_export_off() {
         assert!(!config(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "  ")]).otlp);
+    }
+
+    #[test]
+    fn a_trace_file_variable_turns_the_file_export_on_next_to_otlp() {
+        let vars = [
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318"),
+            ("ADC_TRACE_FILE", "/work/trace.jsonl"),
+        ];
+        let both = config(&vars);
+        assert!(both.otlp);
+        assert_eq!(
+            both.file,
+            Some(std::path::PathBuf::from("/work/trace.jsonl"))
+        );
+        assert_eq!(config(&[("ADC_TRACE_FILE", " ")]).file, None);
     }
 
     #[test]

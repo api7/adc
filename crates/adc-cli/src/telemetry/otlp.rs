@@ -8,15 +8,19 @@ use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::{EnvFilter, Layer};
 
 use super::BoxedLayer;
+use super::config::ExportConfig;
+use super::file::FileSpanExporter;
 use super::rooted::RootedExport;
 
-/// The endpoint and headers come from the standard `OTEL_EXPORTER_OTLP_*`
+/// One provider feeding every exporter the environment asks for. The OTLP
+/// endpoint and headers come from the standard `OTEL_EXPORTER_OTLP_*`
 /// variables. `service.name` is `adc` unless `OTEL_SERVICE_NAME` says
-/// otherwise. `mode_name` becomes the `adc.mode` attribute.
+/// otherwise. `mode_name` becomes the `adc.mode` attribute. An exporter that
+/// cannot be built is skipped silently, and `None` means none could be.
 pub(crate) fn provider(
     mode_name: &'static str,
-) -> Result<SdkTracerProvider, opentelemetry_otlp::ExporterBuildError> {
-    let exporter = SpanExporter::builder().with_http().build()?;
+    config: &ExportConfig,
+) -> Option<SdkTracerProvider> {
     let mut resource = Resource::builder().with_attributes([
         KeyValue::new("adc.mode", mode_name),
         KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
@@ -24,10 +28,21 @@ pub(crate) fn provider(
     if std::env::var_os("OTEL_SERVICE_NAME").is_none() {
         resource = resource.with_service_name("adc");
     }
-    Ok(SdkTracerProvider::builder()
-        .with_batch_exporter(exporter)
-        .with_resource(resource.build())
-        .build())
+    let mut builder = SdkTracerProvider::builder().with_resource(resource.build());
+    let mut any = false;
+    if config.otlp
+        && let Ok(exporter) = SpanExporter::builder().with_http().build()
+    {
+        builder = builder.with_batch_exporter(exporter);
+        any = true;
+    }
+    if let Some(path) = &config.file
+        && let Ok(exporter) = FileSpanExporter::create(path)
+    {
+        builder = builder.with_batch_exporter(exporter);
+        any = true;
+    }
+    any.then(|| builder.build())
 }
 
 /// Exports the spans under a task root that `filter` admits. The exporter's

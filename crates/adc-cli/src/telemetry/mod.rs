@@ -1,6 +1,7 @@
 //! Trace export and the single place subscriber layers are assembled.
 
 mod config;
+mod file;
 mod filter;
 mod otlp;
 mod rooted;
@@ -89,7 +90,8 @@ fn build(mode: Mode) -> (Vec<BoxedLayer>, Guard) {
 /// The exporter layer and its provider, when the environment asks for one.
 /// A provider that cannot be built disables export without any output.
 fn exporter(mode: Mode) -> Option<(BoxedLayer, SdkTracerProvider)> {
-    if !config::ExportConfig::from_env(|key| std::env::var(key).ok()).otlp {
+    let config = config::ExportConfig::from_env(|key| std::env::var(key).ok());
+    if !config.otlp && config.file.is_none() {
         return None;
     }
     let (name, filter) = match mode {
@@ -107,7 +109,7 @@ fn exporter(mode: Mode) -> Option<(BoxedLayer, SdkTracerProvider)> {
             ("controller", filter::shared_export_filter(&spec))
         }
     };
-    let provider = otlp::provider(name).ok()?;
+    let provider = otlp::provider(name, &config)?;
     let layer = otlp::export_layer(provider.tracer("adc"), filter);
     Some((layer, provider))
 }
