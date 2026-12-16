@@ -1,19 +1,12 @@
 # Use ADC for Declarative Configuration
 
-ADC lets you manage Apache APISIX and API7 Enterprise configuration from local files. A typical workflow is:
+ADC compares the gateway configuration in your YAML or JSON files with the resources on an Apache APISIX or API7 Enterprise backend. You can review the proposed changes before applying them and check for drift afterward.
 
-1. Connect ADC to a backend.
-2. Export or write an `adc.yaml` file.
-3. Lint and validate the file.
-4. Preview the diff.
-5. Sync the expected changes.
-6. Keep the file in version control.
-
-This gives teams a reviewable source of truth for gateway configuration and makes drift visible before changes reach production.
+Run the example on an empty test backend or an empty API7 Enterprise gateway group because the sync covers the entire target. If you share a target, [define the scope](./label-selector.md) and [check resource IDs](./resource-ids.md) before continuing. A sync can delete resources that your file omits.
 
 ## Prerequisites
 
-- ADC is installed. See [Installation](../../README.md#installation).
+- [Install ADC](../../README.md#installation). The example uses ADC 0.33.2 with API7 Enterprise 3.9.10 or later, or Apache APISIX 3.17 or later with the etcd-backed Admin API.
 - An Apache APISIX or API7 Enterprise Admin API endpoint is reachable from the machine or CI runner that runs ADC.
 - You have an Admin API key or API7 Enterprise dashboard token.
 - For API7 Enterprise, you know the target gateway group.
@@ -22,41 +15,30 @@ This gives teams a reviewable source of truth for gateway configuration and make
 
 ADC reads configuration from command-line flags, environment variables, and `.env` files. Command-line flags take precedence over environment variables, and environment variables take precedence over `.env` values.
 
-For API7 Enterprise:
+Choose one backend and replace the sample address and credential. Keep tokens and `.env` files out of version control.
+
+For API7 Enterprise, select the gateway group you want to manage.
 
 ```bash
 export ADC_BACKEND=api7ee
 export ADC_SERVER=https://localhost:7443
-export ADC_TOKEN=<dashboard-token>
+export ADC_TOKEN='<dashboard-token>'
 export ADC_GATEWAY_GROUP=default
 ```
 
-For Apache APISIX:
+For Apache APISIX, review the [experimental backend limitations](../../crates/adc-backend-apisix/README.md#known-issueslimitations) and use the Admin API address.
 
 ```bash
 export ADC_BACKEND=apisix
 export ADC_SERVER=http://localhost:9180
-export ADC_TOKEN=<admin-api-key>
+export ADC_TOKEN='<admin-api-key>'
 ```
 
-You can store the same values in a `.env` file in the working directory:
-
-```text title=".env"
-ADC_BACKEND=api7ee
-ADC_SERVER=https://localhost:7443
-ADC_TOKEN=<dashboard-token>
-ADC_GATEWAY_GROUP=default
-```
-
-For a one-off command, pass the options as flags:
-
-```bash
-adc ping --backend apisix --server http://localhost:9180 --token <admin-api-key>
-```
+For a single command, you can override the environment settings with [command-line flags](../reference/cli.md#using-command-line-flags).
 
 If the backend uses a self-signed certificate, use `--ca-cert-file` with a trusted CA certificate. For local testing, you can use `--tls-skip-verify`.
 
-Verify the connection:
+Run `adc ping` to check connectivity. A successful response does not establish write access or confirm your choice of gateway group.
 
 ```bash
 adc ping
@@ -64,23 +46,9 @@ adc ping
 
 ## Create a Configuration File
 
-You can write a configuration file by hand, convert one from OpenAPI, or start from the current backend state.
+If you already have resources, [export them with their IDs](./resource-ids.md#adopt-existing-resources) before editing them. You can also [convert an OpenAPI specification](#convert-openapi-to-adc).
 
-To export the current backend configuration:
-
-```bash
-adc dump -o adc.yaml
-```
-
-If the backend already has resources that were created outside ADC, export the real backend IDs before adopting them:
-
-```bash
-adc dump --with-id -o adc.yaml
-```
-
-Keeping those IDs prevents ADC from replacing existing resources with newly generated IDs. See [Resource IDs](./resource-ids.md) before adopting UI-created or Admin API-created resources.
-
-An ADC file can define services, routes, consumers, global rules, plugin metadata, and SSL certificates:
+For the empty test target, save the following as `adc.yaml` and replace `<api-key>` with a test credential. The service exposes `GET /ip` and the consumer has a `key-auth` credential.
 
 ```yaml title="adc.yaml"
 services:
@@ -124,13 +92,13 @@ adc lint -f adc.yaml
 
 ## Validate Against the Backend
 
-Run `adc validate` when you want backend-side validation without applying changes:
+Ask the backend to check the configuration without applying it.
 
 ```bash
 adc validate -f adc.yaml
 ```
 
-`validate` asks the backend to validate the resources described by the local file. This is useful in CI because it catches issues that only the target backend can know, such as unsupported plugin configuration. Skip it when the backend version does not implement configuration validation; see [Manage Gateway Configuration in CI/CD](./ci-cd.md).
+Resolve any reported errors, such as unsupported plugin configurations, before continuing.
 
 ## Preview Changes
 
@@ -140,32 +108,30 @@ Run `adc diff` before applying a file:
 adc diff -f adc.yaml
 ```
 
-Review the output carefully. `adc diff` also writes a machine-readable `diff.yaml` file in the current directory.
+Inspect `diff.yaml` in the current directory. On an empty target, expect creates for the sample service, route, consumer, and credential. Stop if you see unexpected changes, especially deletions. The file can contain credentials, so keep it private.
 
 ## Apply Changes
 
-After reviewing the diff, sync the file:
+Run `adc sync` with the same file, target, and scope. ADC recalculates the changes against the live backend, so review the diff again if the target has changed.
 
 ```bash
 adc sync -f adc.yaml
 ```
 
-`adc sync` reconciles the backend to match the local file. It can create, update, and delete resources that are in the command scope. A remote resource that is in scope but absent from the local file can be deleted.
+Run the comparison again to check the result.
 
-The command scope is controlled by:
+```bash
+adc diff -f adc.yaml
+```
 
-- `--gateway-group` for API7 Enterprise gateway groups.
-- `--label-selector` for label-based ownership.
-- `--include-resource-type` and `--exclude-resource-type` for resource type filters.
-
-Use [Label Selector](./label-selector.md) if more than one team or pipeline manages the same backend.
+An empty list (`[]`) in `diff.yaml` means ADC found no further changes. If differences remain, compare the affected fields with the stored values. For example, APISIX can fill in defaults that differ from the original file.
 
 ## Convert OpenAPI to ADC
 
 ADC can generate configuration from OpenAPI 2.0 and OpenAPI 3.x specifications:
 
 ```bash
-adc convert openapi -f openapi.yaml -o adc.yaml
+adc convert openapi -f openapi.yaml -o converted.yaml
 ```
 
 Plain OpenAPI documents describe APIs, not gateway-specific behavior. Add `x-adc-*` extensions when you need to control generated service names, route names, plugins, labels, upstream defaults, or route defaults. See [OpenAPI Converter Reference](../reference/openapi-converter.md).

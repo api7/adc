@@ -4,17 +4,16 @@ ADC is a command line utility that interfaces with API7 Enterprise and Apache AP
 
 ## Supported Backends
 
-The following backend types are supported in ADC:
+Choose a backend with `--backend` or `ADC_BACKEND`.
 
-1. [API7 Enterprise](crates/adc-backend-api7/README.md)
-2. [Apache APISIX](crates/adc-backend-apisix/README.md)
-3. [Apache APISIX Standalone](crates/adc-backend-apisix-standalone/README.md)
+- [API7 Enterprise](crates/adc-backend-api7/README.md) (`api7ee`)
+- [Apache APISIX](crates/adc-backend-apisix/README.md) (`apisix`, experimental)
+
+The Ingress Controller also uses an [Apache APISIX Standalone backend](crates/adc-backend-apisix-standalone/README.md). It is unavailable as a CLI `--backend` option.
 
 ## Supported Converters
 
-The following converters are supported to convert API specifications to ADC configuration:
-
-1. [OpenAPI Spec 3](docs/reference/openapi-converter.md)
+ADC converts [OpenAPI 2.0 and 3.x specifications](docs/reference/openapi-converter.md) to ADC configuration.
 
 ## Installation
 
@@ -49,21 +48,23 @@ The Docker images are published as `api7/adc:<version>`, also to `ghcr.io/api7/a
 
 You can configure ADC through environment variables or command line flags. Run `adc help [command]` to see the available configuration options for a command.
 
-ADC supports dotenv, so you can store and use your environment variables in a `.env` file. The examples below show how to configure ADC for both API7 Enterprise and Apache APISIX backends.
+For a first deployment, follow the [ADC workflow](docs/guides/workflow.md). To use a `.env` file, choose one of the following examples and replace the placeholder with your credential. Keep the file private.
 
 ### Example API7 Enterprise Configuration
 
 ```bash
 ADC_BACKEND=api7ee
 ADC_SERVER=https://localhost:7443
-ADC_TOKEN=<token generated from the dashboard>
+ADC_TOKEN='<dashboard-token>'
+ADC_GATEWAY_GROUP=default
 ```
 
 ### Example Apache APISIX Configuration
 
 ```bash
+ADC_BACKEND=apisix
 ADC_SERVER=http://localhost:9180
-ADC_TOKEN=<APISIX Admin API key>
+ADC_TOKEN='<admin-api-key>'
 ```
 
 ## Usage
@@ -80,11 +81,13 @@ adc ping
 
 ### Dump Configuration in ADC Format
 
-The `dump` command fetches the current configuration of the backend and saves it in the ADC configuration file format:
+When [adopting existing resources](docs/guides/resource-ids.md#adopt-existing-resources), export their IDs to a new, private file. The following examples assume `adc.yaml` does not already exist.
 
 ```bash
-adc dump -o adc.yaml
+adc dump --with-id -o adc.yaml
 ```
+
+For API7 Enterprise, ask the gateway group administrator to verify that the export includes each service's named upstreams before using it for adoption. A successful dump can omit them if the upstream listing fails.
 
 ### Show the Difference between Local and Remote Configuration
 
@@ -96,7 +99,7 @@ adc diff -f adc.yaml
 
 ### Synchronize Local Configuration
 
-The `sync` command synchronizes the configuration in the specified ADC configuration file with the backend:
+Review `diff.yaml` before syncing. A sync can delete resources missing from the file. On a shared backend, [check the scope](docs/guides/label-selector.md) and [verify IDs](docs/guides/resource-ids.md#check-ids-across-label-selectors) before running any sync. The example assumes you manage the whole target.
 
 ```bash
 adc sync -f adc.yaml
@@ -104,10 +107,10 @@ adc sync -f adc.yaml
 
 ### Convert API Specifications
 
-The `convert` command converts API specifications to ADC configuration. Currently, it supports converting an OpenAPI 3 specification to ADC configuration.
+Convert an OpenAPI 2.0 or 3.x specification to a separate ADC file.
 
 ```bash
-adc convert openapi -f openapi.yaml
+adc convert openapi -f openapi.yaml -o converted.yaml
 ```
 
 ### Verify ADC Configuration

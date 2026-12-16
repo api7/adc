@@ -31,15 +31,11 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -v "${PWD}:/work" \
   -w /work \
-  -e ADC_BACKEND \
-  -e ADC_SERVER \
-  -e ADC_TOKEN \
-  -e ADC_GATEWAY_GROUP \
   "$ADC_IMAGE" \
   lint -f gateway/adc.yaml
 ```
 
-Reuse the same `docker run` options for `validate`, `diff`, `sync`, and `dump`. Mount CA and mutual TLS files read-only. Only non-secret CA material may be stored in the repository. Never commit the client private key used with `ADC_TLS_CLIENT_KEY_FILE`; supply it from a protected secret and mount it read-only:
+For trusted jobs that run `validate`, `diff`, `sync`, or `dump`, add `-e ADC_BACKEND -e ADC_SERVER -e ADC_TOKEN` before `"$ADC_IMAGE"`. For API7 Enterprise, also add `-e ADC_GATEWAY_GROUP`. Mount CA and mutual TLS files read-only. Only non-secret CA material may be stored in the repository. Never commit the client private key used with `ADC_TLS_CLIENT_KEY_FILE`; supply it from a protected secret and mount it read-only:
 
 ```bash
 -v "/path/to/gateway-ca.pem:/certs/gateway-ca.pem:ro" \
@@ -52,23 +48,25 @@ For stronger supply-chain reproducibility, pin the image digest recorded by your
 
 `adc sync` can create, update, and delete resources in its command scope. A remote resource that is in scope but absent from the local files can be deleted. Do not let independent pipelines reconcile the same unpartitioned backend.
 
-Use a label selector to give one application or team an independent ownership scope:
+Use a label selector to limit the remote comparison to one team and environment. The examples exclude global rules and plugin metadata because the pipeline does not own them.
 
 ```bash
 adc diff \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=production
 ```
 
-ADC injects the selector labels into the local resources and compares them only with remote resources carrying the same labels. Use the same selector for `validate`, `diff`, `sync`, and scheduled drift checks.
+ADC applies the selector labels to local resources in memory. Use the same selector and resource filters for `validate`, `diff`, `sync`, exports, and scheduled drift checks. Keep each service and its routes under one owner.
 
-For API7 Enterprise, also set the target gateway group with `ADC_GATEWAY_GROUP` or `--gateway-group`. If you omit it, ADC uses `default`. A gateway group selects the runtime target; a label selector can divide ownership within that group.
+For API7 Enterprise, also set the target gateway group with `ADC_GATEWAY_GROUP` or `--gateway-group`. If you omit it, ADC uses `default`.
 
-> **Note:** ADC adds the `managed-by=adc` label to supported local resources by default, but that label is not used as a default selector. Without `--label-selector`, `adc sync` still reconciles every resource in the command scope, including resources created outside ADC. Use an explicit selector whenever a backend or gateway group contains resources owned by another team or tool.
+On shared APISIX backends and API7 Enterprise gateway groups, [check IDs across selectors](./resource-ids.md#check-ids-across-label-selectors). A filtered create can overwrite another team's resource with the same ID.
 
-Label selectors operate on top-level resources. They cannot divide ownership of routes nested in the same service, and they do not scope `global_rules` or `plugin_metadata`. See [Label Selector](./label-selector.md) before sharing a backend between pipelines.
+By default, ADC adds `managed-by: adc` to supported local resources. This label does not restrict which remote resources ADC compares. See [Label Selector](./label-selector.md) for backend differences and how to preserve existing labels.
 
-> **Warning:** Because these two resource types are not scoped, every remote `global_rules` or `plugin_metadata` entry that has no counterpart in the local files is deleted by `adc sync`. This applies when the local section is empty and also when it is missing. Unless the pipeline owns every entry of these types, add `--exclude-resource-type global_rule --exclude-resource-type plugin_metadata` to `validate`, `diff`, `sync`, `dump`, and the drift check. The examples in this guide omit these flags for brevity.
+Label selectors leave global rules and plugin metadata unfiltered. If you include these types, `adc sync` can delete remote entries even when the corresponding section is absent from the file. Remove the exclusions only if the pipeline manages all entries of those types.
 
 ## Store Connection Settings Securely
 
@@ -98,16 +96,20 @@ For trusted pull requests, also produce a diff against a non-production backend.
 ```bash
 adc validate \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=staging
 
 adc diff \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=staging
 ```
 
-`validate` asks the backend to check the proposed resources without applying them. It requires API7 Enterprise 3.9.10 or later, or Apache APISIX 3.17 or later. On older APISIX versions the Admin API has no `/apisix/admin/configs/validate` endpoint and the command fails; skip `validate` then. `diff` prints a summary and writes the complete machine-readable plan to `diff.yaml`. Upload `diff.yaml` as a CI artifact so reviewers can inspect creates, updates, and deletions.
+`validate` asks the backend to check the proposed resources without applying them. It requires API7 Enterprise 3.9.10 or later, or Apache APISIX 3.17 or later. For earlier releases of the etcd-backed APISIX Admin API, skip `validate`. `diff` prints a summary and writes the complete machine-readable plan to `diff.yaml`. Upload `diff.yaml` as a CI artifact so reviewers can inspect creates, updates, and deletions.
 
-`diff.yaml` is the complete plan, not a summary. Its `oldValue` and `newValue` fields carry the full resource bodies, which can include consumer keys and other secrets in plugin configuration. Treat it as sensitive: publish it only as a protected artifact that is readable by the people who may approve deployments, give it a short retention period, or redact secret-bearing fields before publishing. The same rule applies to every other `diff.yaml` upload in this guide.
+The `oldValue` and `newValue` fields in `diff.yaml` can contain consumer keys and other secrets. Keep the complete plan in a protected artifact with restricted access and a short retention period. If you share a redacted copy for discussion, retain the original for approval and deployment checks.
 
 ADC has no apply-plan command. Reviewers inspect `diff.yaml`; they do not apply that file. `adc diff` also exits successfully when it finds differences. If a policy requires the job to fail on drift, inspect `diff.yaml` explicitly as shown in [Detect Drift](#detect-drift).
 
@@ -124,30 +126,44 @@ Omit `validate` when the backend does not implement it.
 ```bash
 adc validate \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=production
 
 adc diff \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=production
 ```
 
-Review `diff.yaml`, paying particular attention to `delete` events. A large or unexpected deletion usually means that a file, selector, gateway group, or resource filter does not match the intended ownership scope.
+Review `diff.yaml`, paying particular attention to unexpected deletions and the target IDs of proposed creates. A large or unexpected deletion usually means that a file, selector, gateway group, or resource filter does not match the intended ownership scope.
 
 ### Deploy
 
-After approval, recalculate the plan from the reviewed files. Compare that live plan with the approved artifact, or re-review it, before `sync`. If the live plan contains unexpected operations, stop and run the plan job again instead of synchronizing a different change set:
+After approval, recalculate the plan from the reviewed files.
 
 ```bash
 adc validate \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=production
 
 adc diff \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=production
+```
 
+Compare the complete plans in a protected job. Redacted copies can hide changes to credentials. If the approved original is unavailable or the changes differ, stop and have an authorized reviewer approve the complete new plan before deploying. Use the same options for the sync.
+
+```bash
 adc sync \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=production
 ```
 
@@ -170,6 +186,8 @@ Run the same diff immediately after synchronization:
 ```bash
 adc diff \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=production
 ```
 
@@ -193,6 +211,8 @@ rm -f diff.yaml
 
 adc diff \
   -f gateway/adc.yaml \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=production
 
 test -f diff.yaml
@@ -212,18 +232,20 @@ Gateway configuration should be rolled back from the same version-controlled sou
 2. Run `lint` and `diff` against the target backend. Run `validate` when the backend supports it.
 3. Review the rollback plan for destructive changes.
 4. Run `sync` with the same ownership scope used for deployment.
-5. Confirm that `diff.yaml` is empty, or contains only the normalization differences you already observed after a previous successful sync (see [Verify a Deployment](#verify-a-deployment)). Investigate any other difference as a failed operation or real drift. Then repeat the application smoke tests.
+5. Run `adc diff` again with the same scope. Confirm that `diff.yaml` contains `[]` or only the normalization differences you observed after a previous successful sync (see [Verify a Deployment](#verify-a-deployment)). Investigate any other difference as a failed operation or real drift. Then repeat the application smoke tests.
 
 Keep exported backups when you adopt existing resources or when your operational policy requires an independent recovery artifact:
 
 ```bash
 adc dump \
   --with-id \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata \
   --label-selector team=catalog,env=production \
   -o gateway-backup.yaml
 ```
 
-Treat a dump as sensitive configuration. Store it in an access-controlled artifact location and define a retention policy. A dump can include `global_rules` and `plugin_metadata` entries, and those resources are not limited by `--label-selector`. Do not remove the sections from a dump file to avoid syncing them, because a missing section deletes the remote entries. Exclude those resource types with `--exclude-resource-type` unless the pipeline owns every entry.
+Store the backup in an access-controlled location and set a retention period. When restoring it, keep the same exclusions. Removing a section from a file without excluding the resource type can cause ADC to delete the remote entries.
 
 ## Map the Model onto Your CI System
 

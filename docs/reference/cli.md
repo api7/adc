@@ -60,13 +60,16 @@ The options below include global options and backend connection options used by 
 | `--label-selector <labelKey=labelValue>` |                         | Scope this command to resources matching the given label(s). See [Label Selector](../guides/label-selector.md). |                                           |                            |
 | `--include-resource-type <string>`       |                         | Only include the specified resource type(s). Mutually exclusive with `--exclude-resource-type`.                 |                                           |                            |
 | `--exclude-resource-type <string>`       |                         | Exclude the specified resource type(s). Mutually exclusive with `--include-resource-type`.                      |                                           |                            |
-| `--timeout <duration>`                   | `10s`                   | Timeout for ADC to connect with the backend (examples: `30s`, `10m`, `1h10m`).                                  |                                           |                            |
+| `--no-managed-by-label`                  | Off                     | Skip automatic `managed-by: adc` labeling for `diff`, `validate`, and `sync`. See [Preserve Existing Labels](../guides/label-selector.md#preserve-existing-labels). | | |
+| `--timeout <duration>`                   | `10s`                   | Time limit for each backend HTTP request, for example `30s` or `10m`. | | |
 | `--ca-cert-file <string>`                |                         | Path to the CA certificate to verify the backend.                                                               |                                           | `ADC_CA_CERT_FILE`         |
 | `--tls-client-cert-file <string>`        |                         | Path to the mutual TLS client certificate to verify the backend.                                                |                                           | `ADC_TLS_CLIENT_CERT_FILE` |
 | `--tls-client-key-file <string>`         |                         | Path to the mutual TLS client key to verify the backend.                                                        |                                           | `ADC_TLS_CLIENT_KEY_FILE`  |
 | `--tls-skip-verify`                      | `false`                 | Disable verification of the backend TLS certificate.                                                            |                                           | `ADC_TLS_SKIP_VERIFY`      |
 
 `--tls-client-cert-file` and `--tls-client-key-file` must be provided together.
+
+If a command times out, check the backend response and logs. Increasing `--timeout` changes how long ADC waits for each request. It does not extend a server or database deadline.
 
 ## Commands
 
@@ -123,11 +126,11 @@ adc sync -f adc.yaml
 # Synchronize configuration from multiple files
 adc sync -f service-a.yaml -f service-b.yaml
 
-# Synchronize configuration in multiple files by glob expression
-adc sync -f "**/*.yaml" -f common.yaml
+# Synchronize only the input files, keeping exports and diff.yaml outside the glob
+adc sync -f "services/*.yaml" -f common.yaml
 
-# Synchronize configuration to a specific gateway group
-adc sync -f adc.yaml --gateway-group production
+# Synchronize configuration to a specific API7 Enterprise gateway group
+adc sync -f adc.yaml --backend api7ee --gateway-group production
 
 # Synchronize configuration without lint check
 adc sync -f adc.yaml --no-lint
@@ -141,13 +144,15 @@ adc sync -f service-a.yaml -f service-b.yaml --backend api7ee --server https://l
 # Synchronize only specified resource types from the configuration file
 adc sync -f adc.yaml --include-resource-type global_rule --include-resource-type plugin_metadata
 
-# Synchronize only the resources with the specified labels
-adc sync -f adc.yaml --label-selector app=catalog
+# Synchronize the reviewed application scope without global rules or plugin metadata
+adc sync -f adc.yaml --label-selector app=catalog \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata
 ```
 
 ### `adc dump`
 
-Save the configuration of the backend to a local file.
+Save the backend configuration to a local file. Choose a new output path to avoid overwriting `adc.yaml`. Treat exports as sensitive because they can contain credentials.
 
 In addition to the [common backend options](#common-backend-options):
 
@@ -170,11 +175,13 @@ adc dump -o service-configuration.yaml
 # Save only specified resource types from the backend
 adc dump --include-resource-type global_rule --include-resource-type plugin_metadata
 
-# Save only the resources with the specified labels
-adc dump --label-selector app=catalog
+# Export the same application scope to a separate file
+adc dump -o catalog.yaml --label-selector app=catalog \
+  --exclude-resource-type global_rule \
+  --exclude-resource-type plugin_metadata
 
-# Save remote resource IDs
-adc dump --with-id
+# Save remote resource IDs in a separate inventory
+adc dump --with-id -o inventory.yaml
 
 # Save configuration from a specified backend
 adc dump -o api7ee-dump.yaml --backend api7ee --server https://localhost:7443
@@ -182,7 +189,7 @@ adc dump -o api7ee-dump.yaml --backend api7ee --server https://localhost:7443
 
 ### `adc diff`
 
-Show the differences between the local configuration file(s) and the backend configuration. A detailed diff is also written to `diff.yaml` in the current directory.
+Preview changes without applying them. Inspect `diff.yaml` in the current directory for the target IDs and full resource values, which can include credentials. See [Check IDs Across Label Selectors](../guides/resource-ids.md#check-ids-across-label-selectors) before syncing a shared gateway group.
 
 In addition to the [common backend options](#common-backend-options):
 
@@ -201,7 +208,7 @@ adc diff -f adc.yaml
 adc diff -f service-a.yaml -f service-b.yaml
 
 # Compare configuration in multiple files by glob expression
-adc diff -f "**/*.yaml" -f common.yaml
+adc diff -f "services/*.yaml" -f common.yaml
 
 # Compare configuration in the specified files with a specific backend
 adc diff -f service-a.yaml -f service-b.yaml --backend api7ee --server https://localhost:7443
