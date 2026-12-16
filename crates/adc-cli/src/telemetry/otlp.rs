@@ -33,13 +33,14 @@ pub(crate) fn provider(mode_name: &'static str, target: &ExportTarget) -> Option
     .build())
 }
 
-/// Whether the environment already sets `service.name`.
+/// Whether the environment already sets `service.name`. An empty name and an
+/// entry without a value count as unset, the SDK ignores both.
 fn names_a_service(get: impl Fn(&str) -> Option<String>) -> bool {
-    get("OTEL_SERVICE_NAME").is_some()
+    get("OTEL_SERVICE_NAME").is_some_and(|name| !name.is_empty())
         || get("OTEL_RESOURCE_ATTRIBUTES").is_some_and(|attributes| {
             attributes
                 .split(',')
-                .any(|pair| pair.split('=').next().is_some_and(|key| key.trim() == "service.name"))
+                .any(|pair| pair.split_once('=').is_some_and(|(key, _)| key.trim() == "service.name"))
         })
 }
 
@@ -169,6 +170,9 @@ mod tests {
             "OTEL_RESOURCE_ATTRIBUTES",
             "service.namespace=a"
         )])));
+        // The SDK ignores an empty name and an entry without a value.
+        assert!(!names_a_service(get(&[("OTEL_SERVICE_NAME", "")])));
+        assert!(!names_a_service(get(&[("OTEL_RESOURCE_ATTRIBUTES", "service.name")])));
     }
 
     #[test]
