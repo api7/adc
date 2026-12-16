@@ -74,12 +74,12 @@ fn write_file(dir: &std::path::Path, name: &str, content: &str) -> PathBuf {
 }
 
 /// An `adc` command with a clean environment, so the developer's own `ADC_*`
-/// variables cannot leak into a test.
+/// and `OTEL_*` variables cannot leak into a test.
 fn command(dir: &std::path::Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_adc"));
     command.current_dir(dir);
     for (key, _) in std::env::vars() {
-        if key.starts_with("ADC_") {
+        if key.starts_with("ADC_") || key.starts_with("OTEL_") {
             command.env_remove(key);
         }
     }
@@ -133,6 +133,26 @@ fn lint_accepts_a_valid_configuration() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("Configuration is valid."), "{}", stdout(&output));
+}
+
+#[test]
+fn an_unreachable_trace_endpoint_changes_neither_output_nor_exit_code() {
+    let dir = scratch_dir("trace_unreachable");
+    let file = write_file(&dir, "adc.yaml", VALID_CONFIG);
+    let args = ["lint", "-f", file.to_str().unwrap()];
+    let baseline = adc(&dir, &args);
+
+    let started = std::time::Instant::now();
+    let exporting = command(&dir)
+        .args(args)
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
+        .output()
+        .expect("failed to run the adc binary");
+
+    assert_eq!(exporting.status.code(), baseline.status.code());
+    assert_eq!(stdout(&exporting), stdout(&baseline));
+    assert_eq!(stderr(&exporting), stderr(&baseline));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
 }
 
 #[test]

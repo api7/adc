@@ -1,11 +1,14 @@
 //! Trace export and the single place subscriber layers are assembled.
 
+mod config;
 mod filter;
+mod otlp;
 mod rooted;
 
 use std::time::Duration;
 
 use adc_controller::LogFormat;
+use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing::Metadata;
 use tracing_subscriber::layer::SubscriberExt;
@@ -74,7 +77,39 @@ fn build(mode: Mode) -> (Vec<BoxedLayer>, Guard) {
             )]
         }
     };
-    (layers, Guard { provider: None })
+    let mut layers = layers;
+    let mut guard = Guard { provider: None };
+    if let Some((layer, provider)) = exporter(mode) {
+        layers.push(layer);
+        guard.provider = Some(provider);
+    }
+    (layers, guard)
+}
+
+/// The exporter layer and its provider, when the environment asks for one.
+/// A provider that cannot be built disables export without any output.
+fn exporter(mode: Mode) -> Option<(BoxedLayer, SdkTracerProvider)> {
+    if !config::ExportConfig::from_env(|key| std::env::var(key).ok()).otlp {
+        return None;
+    }
+    let (name, filter) = match mode {
+        Mode::Cli { verbose } => (
+            "cli",
+            filter::cli_export_filter(verbose, std::env::var("RUST_LOG").ok().as_deref()),
+        ),
+        Mode::IngressServer => {
+            let level =
+                std::env::var("ADC_INGRESS_LOG_LEVEL").unwrap_or_else(|_| "info".to_string());
+            ("ingress-server", filter::shared_export_filter(&level))
+        }
+        Mode::Controller { .. } => {
+            let spec = std::env::var("RUST_LOG").unwrap_or_else(|_| "info".to_string());
+            ("controller", filter::shared_export_filter(&spec))
+        }
+    };
+    let provider = otlp::provider(name).ok()?;
+    let layer = otlp::export_layer(provider.tracer("adc"), filter);
+    Some((layer, provider))
 }
 
 /// Every layer is built against `Registry` and boxed, so layers from the
