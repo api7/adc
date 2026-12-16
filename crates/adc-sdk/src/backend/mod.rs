@@ -24,6 +24,11 @@ use crate::{DefaultValue, Event, resources::Configuration};
 /// them), but should be plain data — no pre-formatted display text.
 pub const SYNC_EVENT_SPAN_NAME: &str = "sync_event";
 
+/// The span name shared by every task level root span: one CLI command, one
+/// server request, one controller push. Trace export and console rendering
+/// both match on this name.
+pub const ADC_TASK_SPAN_NAME: &str = "adc_task";
+
 /// Static, non-behavioral facts about a `Backend` implementation, used by the
 /// CLI to scope log output (e.g. `[APISIX]`) without the trait needing a
 /// `name()`-shaped method per concern.
@@ -135,5 +140,13 @@ pub trait Backend: Send + Sync {
     /// `Unsupported` rather than being a required method.
     async fn validate(&self, _events: &[Event]) -> Result<BackendValidateResult, BackendError> {
         Err(BackendError::Unsupported("validate".into()))
+    }
+}
+
+#[cfg(test)]
+mod span_name_tests {
+    #[test]
+    fn adc_task_span_name_is_stable() {
+        assert_eq!(crate::ADC_TASK_SPAN_NAME, "adc_task");
     }
 }

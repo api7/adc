@@ -23,7 +23,7 @@ pub mod value_diff;
 pub mod yaml;
 
 pub use backend::{
-    Backend, BackendError, BackendMetadata, BackendSyncOptions, BackendSyncResult,
+    ADC_TASK_SPAN_NAME, Backend, BackendError, BackendMetadata, BackendSyncOptions, BackendSyncResult,
     BackendValidateResult, BackendValidationError, DEFAULT_EXIT_ON_FAILURE, SYNC_EVENT_SPAN_NAME,
 };
 pub use converter::{ConvertError, Converter};
