@@ -119,6 +119,14 @@ struct GroupResult {
     ingress: Vec<IngressReport>,
 }
 
+/// Why a group is being synced: `force` pushes even an unchanged
+/// configuration, `reason` says what woke the pass.
+#[derive(Clone, Copy)]
+struct Trigger {
+    force: bool,
+    reason: &'static str,
+}
+
 /// Merges and pushes the configs of one backend. An `Err` is a failure that
 /// no single resource is to blame for.
 async fn sync_group(
@@ -127,8 +135,7 @@ async fn sync_group(
     crs: &[Arc<ADCConfig>],
     ingress: &[IngressInput],
     state: &mut PassState,
-    force: bool,
-    reason: &'static str,
+    trigger: Trigger,
     now: &Time,
 ) -> Result<GroupResult, BackendError> {
     let mut inputs: Vec<_> = crs.iter().map(|cr| (cr_ref(cr), merge::parse(&cr.spec, &target.labels))).collect();
@@ -193,7 +200,7 @@ async fn sync_group(
     } else {
         let hash = digest(&merged.merged);
         let marker = (hash, fingerprint(&held));
-        if !force && state.last_synced.as_ref() == Some(&marker) {
+        if !trigger.force && state.last_synced.as_ref() == Some(&marker) {
             tracing::debug!("the merged configuration is unchanged, nothing to push");
             Some(Outcome::Synced { quarantine: held })
         } else {
@@ -203,7 +210,7 @@ async fn sync_group(
                 adc.mode = "controller",
                 adc.backend.namespace = %key.namespace,
                 adc.backend.name = %key.backend,
-                adc.reason = reason,
+                adc.reason = trigger.reason,
                 otel.name = "adc sync",
             );
             let outcome = run_pass(target.backend.as_ref(), target.kind, &merged.merged, &target.selector, held)
@@ -223,7 +230,7 @@ async fn sync_group(
                 backend = %format!("{}/{}", key.namespace, key.backend),
                 outcome = name,
                 quarantined = held,
-                forced = force,
+                forced = trigger.force,
                 "sync pass finished"
             );
             Some(outcome)
@@ -401,7 +408,7 @@ pub async fn pass(
             None => continue,
         };
         let state = states.entry(key.clone()).or_default();
-        match sync_group(key, target, members, inputs, state, force.applies(key), reason, &now).await {
+        match sync_group(key, target, members, inputs, state, Trigger { force: force.applies(key), reason }, &now).await {
             Ok(result) => {
                 pushed |= result.pushed;
                 statuses.extend(result.statuses);
