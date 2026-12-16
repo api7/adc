@@ -59,6 +59,7 @@ type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// Installs the global subscriber for `mode`. A second install is ignored.
 pub(crate) fn init(mode: Mode) -> Guard {
     let (layers, guard) = build(mode, &|key| std::env::var(key).ok());
+    // Fails only when a global subscriber exists already, and that one stays.
     let _ = tracing_subscriber::registry().with(layers).try_init();
     guard
 }

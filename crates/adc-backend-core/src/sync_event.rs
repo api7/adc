@@ -27,6 +27,7 @@ pub fn record_event_value(event: &impl serde::Serialize) {
     if !tracing::enabled!(target: EXPORT_ONLY_TARGET, tracing::Level::DEBUG) {
         return;
     }
+    // An event that cannot be serialized is left out. Tracing must not fail a sync.
     if let Ok(json) = serde_json::to_string(event) {
         tracing::event!(target: EXPORT_ONLY_TARGET, tracing::Level::DEBUG, { EVENT_VALUE_KEY } = %json, "adc.event");
     }
