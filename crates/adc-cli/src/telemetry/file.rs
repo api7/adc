@@ -23,7 +23,8 @@ pub(crate) struct FileSpanExporter {
 }
 
 impl FileSpanExporter {
-    /// Appends to `path`, creating it with owner only permissions when missing.
+    /// Appends to `path`. A missing file is created with owner only
+    /// permissions, and an existing one is restricted to the owner too.
     pub(crate) fn create(path: &Path) -> std::io::Result<Self> {
         let mut options = OpenOptions::new();
         options.create(true).append(true);
@@ -31,6 +32,14 @@ impl FileSpanExporter {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(path)?;
+        // `mode` above applies to a new file only.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if file.metadata()?.permissions().mode() & 0o077 != 0 {
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+        }
         Ok(Self {
             file: Mutex::new(file),
             resource: Resource::builder_empty().build(),
@@ -153,6 +162,22 @@ mod tests {
         FileSpanExporter::create(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_file_is_made_private_and_keeps_its_content() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = scratch("existing");
+        std::fs::write(&path, "kept\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        FileSpanExporter::create(&path).unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\n");
         std::fs::remove_file(path).unwrap();
     }
 
