@@ -116,6 +116,17 @@ fn exporter(mode: Mode) -> Option<(BoxedLayer, SdkTracerProvider)> {
 /// different modes and the exporter compose in one `Vec` in any order.
 pub(crate) type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync>;
 
+/// The root span of one task. `task` is the command or request name and
+/// `mode` is the process mode.
+pub(crate) fn task_span(task: &'static str, mode: &'static str) -> tracing::Span {
+    tracing::info_span!(
+        adc_sdk::ADC_TASK_SPAN_NAME,
+        adc.task = task,
+        adc.mode = mode,
+        otel.name = %format!("adc {task}"),
+    )
+}
+
 /// Console layers must not show task root spans (they would add a span prefix
 /// to every line) or the exporter's own diagnostics.
 pub(crate) fn console_visible(metadata: &Metadata<'_>) -> bool {
@@ -127,6 +138,42 @@ pub(crate) fn console_visible(metadata: &Metadata<'_>) -> bool {
 pub(crate) mod testing {
     use std::io::Write;
     use std::sync::{Arc, Mutex};
+
+    use opentelemetry::trace::TracerProvider as _;
+    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
+    use tracing::subscriber::DefaultGuard;
+    use tracing_subscriber::EnvFilter;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    /// Installs a thread local subscriber exporting everything (`trace`) into
+    /// memory until `spans` is called.
+    pub(crate) struct Export {
+        provider: SdkTracerProvider,
+        exporter: InMemorySpanExporter,
+        _guard: DefaultGuard,
+    }
+
+    impl Export {
+        pub(crate) fn start() -> Self {
+            let exporter = InMemorySpanExporter::default();
+            let provider = SdkTracerProvider::builder()
+                .with_simple_exporter(exporter.clone())
+                .build();
+            let layer = super::otlp::export_layer(provider.tracer("test"), EnvFilter::new("trace"));
+            let guard =
+                tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+            Self {
+                provider,
+                exporter,
+                _guard: guard,
+            }
+        }
+
+        pub(crate) fn spans(&self) -> Vec<SpanData> {
+            self.provider.force_flush().unwrap();
+            self.exporter.get_finished_spans().unwrap()
+        }
+    }
 
     #[derive(Clone, Default)]
     pub(crate) struct Buffer(Arc<Mutex<Vec<u8>>>);

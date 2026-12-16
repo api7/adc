@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use adc_sdk::resources::Configuration;
 use adc_sdk::{BackendSyncOptions, Event, EventType, ResourceType};
 use clap::Parser;
+use tracing::Instrument;
 
 use cli::{
     BackendArgs, Cli, Command, ConvertArgs, ConvertFormat, DiffArgs, DumpArgs, LintArgs, SyncArgs,
@@ -56,20 +57,7 @@ async fn main() {
         progress::set_verbose(cli.verbose);
     }
 
-    let result = match cli.command {
-        Command::Ping(args) => cmd_ping(args).await,
-        Command::Dump(args) => cmd_dump(args).await,
-        Command::Diff(args) => cmd_diff(args).await,
-        Command::Sync(args) => cmd_sync(args).await,
-        Command::Lint(args) => cmd_lint(args).await,
-        Command::Validate(args) => cmd_validate(args).await,
-        Command::Convert(args) => cmd_convert(args).await,
-        Command::IngressSync => Err(CliError::msg("adc ingress-sync: deprecated")),
-        Command::IngressServer(args) => server::run(args).await,
-        Command::Controller(command) => adc_controller::run_command(command)
-            .await
-            .map_err(|error| CliError::msg(error.to_string())),
-    };
+    let result = run(cli.command).await;
 
     // The error paths below call `process::exit`, which skips destructors.
     telemetry_guard.shutdown();
@@ -90,6 +78,44 @@ async fn main() {
             eprintln!("Error: {err}");
             std::process::exit(1);
         }
+    }
+}
+
+/// The name of the root span a one-shot command runs under. The daemons make
+/// a root span per task instead.
+fn task_name(command: &Command) -> Option<&'static str> {
+    match command {
+        Command::Ping(_) => Some("ping"),
+        Command::Dump(_) => Some("dump"),
+        Command::Diff(_) => Some("diff"),
+        Command::Sync(_) => Some("sync"),
+        Command::Lint(_) => Some("lint"),
+        Command::Validate(_) => Some("validate"),
+        Command::Convert(_) => Some("convert"),
+        Command::Controller(command) if command.run_args().is_none() => Some("controller crd"),
+        Command::Controller(_) | Command::IngressSync | Command::IngressServer(_) => None,
+    }
+}
+
+async fn run(command: Command) -> Result<(), CliError> {
+    let span = task_name(&command).map_or_else(tracing::Span::none, |task| telemetry::task_span(task, "cli"));
+    dispatch(command).instrument(span).await
+}
+
+async fn dispatch(command: Command) -> Result<(), CliError> {
+    match command {
+        Command::Ping(args) => cmd_ping(args).await,
+        Command::Dump(args) => cmd_dump(args).await,
+        Command::Diff(args) => cmd_diff(args).await,
+        Command::Sync(args) => cmd_sync(args).await,
+        Command::Lint(args) => cmd_lint(args).await,
+        Command::Validate(args) => cmd_validate(args).await,
+        Command::Convert(args) => cmd_convert(args).await,
+        Command::IngressSync => Err(CliError::msg("adc ingress-sync: deprecated")),
+        Command::IngressServer(args) => server::run(args).await,
+        Command::Controller(command) => adc_controller::run_command(command)
+            .await
+            .map_err(|error| CliError::msg(error.to_string())),
     }
 }
 
@@ -357,5 +383,46 @@ fn event_verb(event: &Event) -> &'static str {
         EventType::Create => "create",
         EventType::Delete => "delete",
         EventType::Update => "update",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(args: &[&str]) -> Option<&'static str> {
+        let mut argv = vec!["adc"];
+        argv.extend_from_slice(args);
+        task_name(&Cli::try_parse_from(argv).unwrap().command)
+    }
+
+    #[test]
+    fn every_one_shot_command_names_its_task() {
+        assert_eq!(task(&["ping"]), Some("ping"));
+        assert_eq!(task(&["dump"]), Some("dump"));
+        assert_eq!(task(&["diff"]), Some("diff"));
+        assert_eq!(task(&["sync"]), Some("sync"));
+        assert_eq!(task(&["lint"]), Some("lint"));
+        assert_eq!(task(&["validate"]), Some("validate"));
+        assert_eq!(task(&["convert", "openapi", "-f", "x.yaml"]), Some("convert"));
+        assert_eq!(task(&["controller", "crd"]), Some("controller crd"));
+    }
+
+    #[test]
+    fn daemons_have_no_cli_root_span() {
+        assert_eq!(task(&["ingress-server"]), None);
+        assert_eq!(task(&["controller", "--lease-namespace", "ns"]), None);
+    }
+
+    #[tokio::test]
+    async fn a_failing_command_still_exports_exactly_one_root_span() {
+        let export = telemetry::testing::Export::start();
+        let cli = Cli::try_parse_from(["adc", "lint", "-f", "does-not-exist.yaml"]).unwrap();
+
+        assert!(run(cli.command).await.is_err());
+
+        let spans = export.spans();
+        let roots: Vec<_> = spans.iter().filter(|span| span.name == "adc lint").collect();
+        assert_eq!(roots.len(), 1, "{spans:?}");
     }
 }

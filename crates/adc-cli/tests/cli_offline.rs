@@ -135,6 +135,92 @@ fn lint_accepts_a_valid_configuration() {
     assert!(stdout(&output).contains("Configuration is valid."), "{}", stdout(&output));
 }
 
+/// Accepts OTLP over HTTP requests on a loopback port, answers each with an
+/// empty `200`, and sends every request body through the channel. Returns the
+/// endpoint URL.
+fn spawn_trace_receiver() -> (String, std::sync::mpsc::Receiver<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let (head_end, length) = loop {
+                let Ok(read) = stream.read(&mut chunk) else { break (0, 0) };
+                if read == 0 {
+                    break (0, 0);
+                }
+                raw.extend_from_slice(&chunk[..read]);
+                if let Some(end) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&raw[..end]).to_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    break (end + 4, length);
+                }
+            };
+            while raw.len() < head_end + length {
+                let Ok(read) = stream.read(&mut chunk) else { break };
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..read]);
+            }
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = sender.send(raw[head_end.min(raw.len())..].to_vec());
+        }
+    });
+    (url, receiver)
+}
+
+fn exported_bodies(receiver: &std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
+    let mut all = Vec::new();
+    while let Ok(body) = receiver.recv_timeout(std::time::Duration::from_secs(10)) {
+        all.extend(body);
+        if all.windows(b"adc lint".len()).any(|window| window == b"adc lint") {
+            break;
+        }
+    }
+    all
+}
+
+#[test]
+fn a_successful_command_exports_its_root_span_to_the_trace_endpoint() {
+    let dir = scratch_dir("trace_export_ok");
+    let file = write_file(&dir, "adc.yaml", VALID_CONFIG);
+    let (endpoint, receiver) = spawn_trace_receiver();
+
+    let output = command(&dir)
+        .args(["lint", "-f", file.to_str().unwrap()])
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+        .output()
+        .expect("failed to run the adc binary");
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let body = exported_bodies(&receiver);
+    assert!(body.windows(8).any(|window| window == b"adc lint"), "exported {} bytes", body.len());
+}
+
+#[test]
+fn a_failing_command_still_exports_its_root_span_before_it_exits() {
+    let dir = scratch_dir("trace_export_failure");
+    let (endpoint, receiver) = spawn_trace_receiver();
+
+    let output = command(&dir)
+        .args(["lint", "-f", "missing.yaml"])
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+        .output()
+        .expect("failed to run the adc binary");
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let body = exported_bodies(&receiver);
+    assert!(body.windows(8).any(|window| window == b"adc lint"), "exported {} bytes", body.len());
+}
+
 #[test]
 fn an_unreachable_trace_endpoint_changes_neither_output_nor_exit_code() {
     let dir = scratch_dir("trace_unreachable");
@@ -151,7 +237,11 @@ fn an_unreachable_trace_endpoint_changes_neither_output_nor_exit_code() {
 
     assert_eq!(exporting.status.code(), baseline.status.code());
     assert_eq!(stdout(&exporting), stdout(&baseline));
-    assert_eq!(stderr(&exporting), stderr(&baseline));
+    let clock = regex::Regex::new(r"\[\d\d:\d\d:\d\d [AP]M\]").unwrap();
+    assert_eq!(
+        clock.replace_all(&stderr(&exporting), "[TIME]"),
+        clock.replace_all(&stderr(&baseline), "[TIME]")
+    );
     assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
 }
 

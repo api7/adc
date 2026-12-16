@@ -31,11 +31,15 @@ pub(crate) fn provider(
 }
 
 /// Exports the spans under a task root that `filter` admits. The exporter's
-/// own diagnostics are never exported.
+/// own diagnostics and the progress display's spans are never exported.
 pub(crate) fn export_layer(tracer: SdkTracer, filter: EnvFilter) -> BoxedLayer {
     RootedExport::new(tracing_opentelemetry::layer().with_tracer(tracer))
         .with_filter(filter.and(filter_fn(|metadata| {
             !metadata.target().starts_with("opentelemetry")
+                && !matches!(
+                    metadata.name(),
+                    crate::progress::STAGE_SPAN_NAME | crate::progress::INFO_SPAN_NAME
+                )
         })))
         .boxed()
 }
@@ -102,5 +106,27 @@ mod tests {
             .map(|span| span.name.to_string())
             .collect();
         assert_eq!(names, [adc_sdk::ADC_TASK_SPAN_NAME]);
+    }
+
+    #[test]
+    fn progress_spans_are_not_exported_and_their_children_attach_to_the_root() {
+        let export = crate::telemetry::testing::Export::start();
+        tracing::info_span!(adc_sdk::ADC_TASK_SPAN_NAME).in_scope(|| {
+            tracing::info_span!(crate::progress::STAGE_SPAN_NAME).in_scope(|| {
+                tracing::info_span!("http_request").in_scope(|| {});
+            });
+        });
+        let spans = export.spans();
+        let names: Vec<_> = spans.iter().map(|span| span.name.to_string()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        let root = spans
+            .iter()
+            .find(|span| span.name == adc_sdk::ADC_TASK_SPAN_NAME)
+            .unwrap();
+        let http = spans
+            .iter()
+            .find(|span| span.name == "http_request")
+            .unwrap();
+        assert_eq!(http.parent_span_id, root.span_context.span_id());
     }
 }
