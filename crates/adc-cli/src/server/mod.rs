@@ -326,6 +326,7 @@ mod tests {
     }
 
     async fn send(router: Router, method: &str, path: &str, body: &str) -> (StatusCode, Value) {
+        crate::telemetry::testing::ensure_global_default();
         let request = Request::builder()
             .method(method)
             .uri(path)
@@ -376,13 +377,14 @@ mod tests {
         let export = crate::telemetry::testing::Export::start();
         let first = unreachable_sync_body("first");
         let second = unreachable_sync_body("second");
-        tokio::join!(send(adc_router(), "PUT", "/sync", &first), send(adc_router(), "PUT", "/sync", &second));
+        let answers = tokio::join!(send(adc_router(), "PUT", "/sync", &first), send(adc_router(), "PUT", "/sync", &second));
+        let _ = answers;
 
         let spans = export.spans();
         let roots: Vec<_> = spans.iter().filter(|span| span.name == "adc sync").collect();
         assert_eq!(roots.len(), 2, "{spans:?}");
         assert_ne!(roots[0].span_context.trace_id(), roots[1].span_context.trace_id());
-        assert!(spans.iter().any(|span| span.name == "http_request"), "the requests reach the backend client");
+        assert!(spans.iter().any(|span| span.name == "http_request"), "the requests reach the backend client: {:?}", spans.iter().map(|span| span.name.to_string()).collect::<Vec<_>>());
         for span in spans.iter().filter(|span| span.name != "adc sync") {
             let parent = spans.iter().find(|other| other.span_context.span_id() == span.parent_span_id);
             let parent = parent.unwrap_or_else(|| panic!("{} has no parent in the export", span.name));

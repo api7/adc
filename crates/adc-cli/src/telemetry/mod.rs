@@ -145,8 +145,19 @@ pub(crate) mod testing {
     use tracing_subscriber::EnvFilter;
     use tracing_subscriber::layer::SubscriberExt;
 
+    /// Installs a global default subscriber that enables everything and
+    /// records nothing. A callsite first hit by a test thread without any
+    /// subscriber would otherwise be cached as disabled for the whole process,
+    /// and spans created later under a thread local subscriber would vanish.
+    pub(crate) fn ensure_global_default() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+        });
+    }
+
     /// Installs a thread local subscriber exporting everything (`trace`) into
-    /// memory until `spans` is called.
+    /// memory until the value is dropped.
     pub(crate) struct Export {
         provider: SdkTracerProvider,
         exporter: InMemorySpanExporter,
@@ -155,6 +166,7 @@ pub(crate) mod testing {
 
     impl Export {
         pub(crate) fn start() -> Self {
+            ensure_global_default();
             let exporter = InMemorySpanExporter::default();
             let provider = SdkTracerProvider::builder()
                 .with_simple_exporter(exporter.clone())
