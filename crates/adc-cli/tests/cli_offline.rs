@@ -229,7 +229,7 @@ fn a_trace_file_receives_the_root_span_as_one_json_line() {
 
     let output = command(&dir)
         .args(["lint", "-f", file.to_str().unwrap()])
-        .env("ADC_TRACE_FILE", &trace)
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", format!("file://{}", trace.display()))
         .output()
         .expect("failed to run the adc binary");
 

@@ -23,9 +23,14 @@ pub(crate) struct FileSpanExporter {
 }
 
 impl FileSpanExporter {
-    /// Appends to `path`, creating it when missing.
+    /// Appends to `path`, creating it with owner only permissions when missing.
     pub(crate) fn create(path: &Path) -> std::io::Result<Self> {
-        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        // Debug level spans carry request bodies, so only the owner may read.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(path)?;
         Ok(Self {
             file: Mutex::new(file),
             resource: Resource::builder_empty().build(),
@@ -136,6 +141,18 @@ mod tests {
             "int64 is a decimal string"
         );
         assert!(span["kind"].is_number(), "enums are integers");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_is_private_to_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = scratch("mode");
+        let _ = std::fs::remove_file(&path);
+        FileSpanExporter::create(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         std::fs::remove_file(path).unwrap();
     }
 

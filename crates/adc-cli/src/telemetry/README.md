@@ -8,12 +8,14 @@ This module is also the only place that assembles the global subscriber: `teleme
 
 | Variable | Effect |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Export to an OTLP endpoint over HTTP with protobuf. Headers, timeout and the other `OTEL_EXPORTER_OTLP_*` settings are read by the SDK. |
-| `ADC_TRACE_FILE` | Append OTLP JSON Lines to this file, one batch per line. A local debugging aid, send traces to a collector for anything else. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_ENDPOINT` | Where traces go. The traces variable wins when both are set. An `http` or `https` URL is handed to the SDK, which exports OTLP over HTTP with protobuf and reads headers, timeout and the other `OTEL_EXPORTER_OTLP_*` settings itself. |
+| `file:///absolute/path` as that endpoint | Append OTLP JSON Lines to the file, one batch per line, instead of using the SDK exporter. A local debugging aid, send traces to a collector for anything else. |
 | `OTEL_SERVICE_NAME` | `service.name` of the resource, `adc` when unset. |
-| `OTEL_SDK_DISABLED=true` | Turns every exporter off. |
+| `OTEL_SDK_DISABLED=true` | Turns export off. |
 
-Both exporters can run at the same time. An exporter that cannot be built, for example an unwritable `ADC_TRACE_FILE`, is skipped without any output, because nothing the exporter does may change what the console prints or the exit code. The resource carries `adc.mode` (`cli`, `ingress-server` or `controller`) and `service.version`.
+The `file://` scheme is an `adc` extension, not part of the OpenTelemetry specification. `config.rs` looks at the endpoint before the SDK does, so the SDK's HTTP exporter is never built for a file endpoint, and no `/v1/traces` is appended to the path. Only an absolute path is accepted: a host part (`file://host/x`), a relative path and the bare root turn export off. One endpoint means one destination, so a file and a collector cannot be used at once. Other OpenTelemetry programs that inherit the same variable will not understand a `file://` URL, so set it on the `adc` command only.
+
+The file is created with mode `0600` because debug level spans carry request bodies. An exporter that cannot be built, for example an unwritable path, is skipped without any output, because nothing the exporter does may change what the console prints or the exit code. The resource carries `adc.mode` (`cli`, `ingress-server` or `controller`) and `service.version`.
 
 ## What one trace is
 
