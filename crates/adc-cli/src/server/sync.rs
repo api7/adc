@@ -10,14 +10,20 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::{Value, json};
+use tracing::Instrument;
 
 use super::schema::{self, SyncInput};
 use super::{backend, bad_request, internal_error, sync_lock};
 use crate::config;
 use crate::error::CliError;
 use crate::pipeline;
+use crate::telemetry;
 
 pub async fn sync_handler(body: Bytes) -> Response {
+    handle(body).instrument(telemetry::task_span("sync", "ingress-server")).await
+}
+
+async fn handle(body: Bytes) -> Response {
     let input: SyncInput = match serde_json::from_slice(&body) {
         Ok(input) => input,
         Err(error) => return bad_request(json!({"message": error.to_string(), "errors": []})),

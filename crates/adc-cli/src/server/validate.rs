@@ -8,13 +8,19 @@ use axum::body::Bytes;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
+use tracing::Instrument;
 
 use super::schema::{self, ValidateInput};
 use super::{backend, bad_request, internal_error};
 use crate::config;
 use crate::pipeline;
+use crate::telemetry;
 
 pub async fn validate_handler(body: Bytes) -> Response {
+    handle(body).instrument(telemetry::task_span("validate", "ingress-server")).await
+}
+
+async fn handle(body: Bytes) -> Response {
     let input: ValidateInput = match serde_json::from_slice(&body) {
         Ok(input) => input,
         Err(error) => {

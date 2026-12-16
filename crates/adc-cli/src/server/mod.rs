@@ -341,6 +341,55 @@ mod tests {
         (status, json)
     }
 
+    fn unreachable_sync_body(cache_key: &str) -> String {
+        serde_json::json!({
+            "task": {"opts": {"backend": "apisix", "server": "http://127.0.0.1:1", "token": "t", "cacheKey": cache_key}, "config": {}}
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn sync_and_validate_requests_each_make_a_root_span() {
+        let export = crate::telemetry::testing::Export::start();
+        send(adc_router(), "PUT", "/sync", "{}").await;
+        send(adc_router(), "PUT", "/validate", "{}").await;
+
+        let spans = export.spans();
+        let mut names: Vec<_> = spans.iter().map(|span| span.name.to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["adc sync", "adc validate"]);
+        for span in &spans {
+            let mode = span.attributes.iter().find(|attribute| attribute.key.as_str() == "adc.mode");
+            assert_eq!(mode.map(|attribute| attribute.value.to_string()).as_deref(), Some("ingress-server"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_health_check_makes_no_root_span() {
+        let export = crate::telemetry::testing::Export::start();
+        send(status_router(Arc::new(AtomicBool::new(true))), "GET", "/healthz/ready", "").await;
+        assert!(export.spans().is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_concurrent_sync_requests_make_two_unrelated_traces() {
+        let export = crate::telemetry::testing::Export::start();
+        let first = unreachable_sync_body("first");
+        let second = unreachable_sync_body("second");
+        tokio::join!(send(adc_router(), "PUT", "/sync", &first), send(adc_router(), "PUT", "/sync", &second));
+
+        let spans = export.spans();
+        let roots: Vec<_> = spans.iter().filter(|span| span.name == "adc sync").collect();
+        assert_eq!(roots.len(), 2, "{spans:?}");
+        assert_ne!(roots[0].span_context.trace_id(), roots[1].span_context.trace_id());
+        assert!(spans.iter().any(|span| span.name == "http_request"), "the requests reach the backend client");
+        for span in spans.iter().filter(|span| span.name != "adc sync") {
+            let parent = spans.iter().find(|other| other.span_context.span_id() == span.parent_span_id);
+            let parent = parent.unwrap_or_else(|| panic!("{} has no parent in the export", span.name));
+            assert_eq!(parent.span_context.trace_id(), span.span_context.trace_id());
+        }
+    }
+
     #[tokio::test]
     async fn healthz_ready_returns_ok_once_marked_ready() {
         let router = status_router(Arc::new(AtomicBool::new(true)));
