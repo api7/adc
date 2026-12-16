@@ -31,7 +31,8 @@ use std::collections::{HashMap, HashSet};
 
 use adc_backend_core::{
     HttpClient, Method, RetryPolicy, concurrent_map, concurrent_map_until_err,
-    deserialize_event_value, encode_path_segment, missing_parent, to_request_body,
+    deserialize_event_value, encode_path_segment, missing_parent, record_sync_event_outcome,
+    to_request_body,
 };
 use adc_sdk::resources::{self as adc};
 use adc_sdk::{
@@ -118,7 +119,7 @@ impl Operator {
     /// `sync` treats differently depending on `exit_on_failure`.
     ///
     /// Wrapped in a real `SYNC_EVENT_SPAN_NAME` span for the event's whole
-    /// lifetime, not a synthetic start/finish pair — `success`/`error` are
+    /// lifetime, not a synthetic start/finish pair. The OTel status fields are
     /// recorded just before it closes.
     #[tracing::instrument(
         name = SYNC_EVENT_SPAN_NAME,
@@ -127,8 +128,8 @@ impl Operator {
             resource_type = %event.resource_type,
             resource_name = %event.resource_name,
             event_type = ?event.event_type(),
-            success = tracing::field::Empty,
-            error = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+            otel.status_description = tracing::field::Empty,
         )
     )]
     // `Event` carries a resource's full JSON body (`EventKind::Update` alone
@@ -145,16 +146,7 @@ impl Operator {
             Err((_, error)) => Some(error.to_string()),
             _ => None,
         };
-        let span = tracing::Span::current();
-        match &error_text {
-            Some(error) => {
-                span.record("success", false);
-                span.record("error", error.as_str());
-            }
-            None => {
-                span.record("success", true);
-            }
-        }
+        record_sync_event_outcome(&tracing::Span::current(), error_text.as_deref());
         outcome
     }
 
@@ -354,7 +346,7 @@ fn report_cascaded(
             resource_name = %child.resource_name,
             event_type = ?child.event_type(),
             cascaded_by = %cascaded_by,
-            success = true,
+            otel.status_code = "OK",
         );
     }
 }
@@ -1088,7 +1080,7 @@ mod tests {
         assert_eq!(
             spans,
             ["child-1", "child-2"].map(|child| format!(
-                "sync_event resource_type=consumer_credential resource_name={child} event_type=Delete cascaded_by=consumer \"c1\" success=true"
+                "sync_event resource_type=consumer_credential resource_name={child} event_type=Delete cascaded_by=consumer \"c1\" otel.status_code=\"OK\""
             ))
         );
     }

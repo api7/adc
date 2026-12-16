@@ -22,7 +22,8 @@ use std::collections::{HashMap, HashSet};
 
 use adc_backend_core::{
     HttpClient, Method, RequestBuilder, concurrent_map, concurrent_map_until_err, deserialize_event_value,
-    encode_path_segment, missing_parent, to_request_body,
+    encode_path_segment, missing_parent, record_sync_event_outcome,
+    to_request_body,
 };
 use adc_sdk::resources::{self as adc};
 use adc_sdk::{
@@ -98,7 +99,7 @@ impl Operator {
     }
 
     /// Wrapped in a real `SYNC_EVENT_SPAN_NAME` span for the event's whole
-    /// lifetime, not a synthetic start/finish pair — `success`/`error` are
+    /// lifetime, not a synthetic start/finish pair. The OTel status fields are
     /// recorded just before it closes.
     #[tracing::instrument(
         name = SYNC_EVENT_SPAN_NAME,
@@ -107,8 +108,8 @@ impl Operator {
             resource_type = %event.resource_type,
             resource_name = %event.resource_name,
             event_type = ?event.event_type(),
-            success = tracing::field::Empty,
-            error = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+            otel.status_description = tracing::field::Empty,
         )
     )]
     // `Event` carries a resource's full JSON body (`EventKind::Update` alone
@@ -120,14 +121,8 @@ impl Operator {
     async fn apply(&self, event: Event) -> Result<BackendSyncResult, (Event, BackendError)> {
         let outcome = self.operate(&event).await;
 
-        let span = tracing::Span::current();
-        match &outcome {
-            Ok(()) => span.record("success", true),
-            Err(error) => {
-                span.record("success", false);
-                span.record("error", error.to_string())
-            }
-        };
+        let error_text = outcome.as_ref().err().map(ToString::to_string);
+        record_sync_event_outcome(&tracing::Span::current(), error_text.as_deref());
 
         match outcome {
             Ok(()) => Ok(BackendSyncResult {
@@ -270,7 +265,7 @@ fn report_cascaded(
             resource_name = %child.resource_name,
             event_type = ?child.event_type(),
             cascaded_by = %cascaded_by,
-            success = true,
+            otel.status_code = "OK",
         );
     }
 }
@@ -587,7 +582,7 @@ mod tests {
         assert_eq!(
             spans,
             ["child-1", "child-2"].map(|child| format!(
-                "sync_event resource_type=route resource_name={child} event_type=Delete cascaded_by=service \"svc1\" success=true"
+                "sync_event resource_type=route resource_name={child} event_type=Delete cascaded_by=service \"svc1\" otel.status_code=\"OK\""
             ))
         );
     }
