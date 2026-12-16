@@ -46,6 +46,9 @@ clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
 libc = "0.2"
 tracing-subscriber = "0.3"
+tracing-opentelemetry = { version = "0.34", default-features = false }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
 adc-sdk = { path = "crates/adc-sdk" }
 adc-differ = { path = "crates/adc-differ" }
 adc-backend-core = { path = "crates/adc-backend-core" }

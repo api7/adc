@@ -29,6 +29,9 @@ tracing-subscriber = { workspace = true, features = ["env-filter", "json"] }
 dotenvy = "0.15"
 tracing-indicatif = "0.3"
 tracing = { workspace = true }
+tracing-opentelemetry = { workspace = true }
+opentelemetry = { workspace = true }
+opentelemetry_sdk = { workspace = true }
 indicatif = "0.18"
 jiff = { workspace = true }
 http = { workspace = true }
@@ -49,3 +52,4 @@ mimalloc = "0.1"
 tower = { version = "0.5", features = ["util"] }
 libc = { workspace = true }
 semver = { workspace = true }
+opentelemetry_sdk = { workspace = true, features = ["testing"] }

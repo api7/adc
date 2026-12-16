@@ -1,5 +1,8 @@
 //! Trace export and the single place subscriber layers are assembled.
 
+mod filter;
+mod rooted;
+
 use tracing::Metadata;
 use tracing_subscriber::{Layer, Registry};
 
