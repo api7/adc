@@ -141,10 +141,11 @@ impl Drop for LogGuard {
     }
 }
 
-/// One global subscriber for the whole test binary. A subscriber set per
-/// thread makes tracing cache a wrong "never enabled" answer for a callsite
-/// that another test thread reaches first.
-pub fn capture_logs() -> (LogBuffer, LogGuard) {
+/// Installs the one global subscriber of the test binary. A subscriber set
+/// per thread makes tracing cache a wrong "never enabled" answer for a
+/// callsite that another test thread reaches first, so every test that
+/// reaches shared callsites calls this first.
+pub fn ensure_global_subscriber() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
         let subscriber = tracing_subscriber::fmt()
@@ -155,6 +156,11 @@ pub fn capture_logs() -> (LogBuffer, LogGuard) {
             .finish();
         tracing::subscriber::set_global_default(subscriber).expect("a global subscriber is already set");
     });
+}
+
+/// Captures what the current thread logs until the guard drops.
+pub fn capture_logs() -> (LogBuffer, LogGuard) {
+    ensure_global_subscriber();
     let buffer = LogBuffer::default();
     CURRENT.with(|current| *current.borrow_mut() = Some(buffer.clone()));
     (buffer, LogGuard)

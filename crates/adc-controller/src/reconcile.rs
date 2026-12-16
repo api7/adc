@@ -700,6 +700,7 @@ mod tests {
     type States = BTreeMap<GroupKey, PassState>;
 
     fn test_ctx(targets: Arc<ScriptedTargets>) -> Ctx {
+        crate::testing::ensure_global_subscriber();
         Ctx { targets, ingress_controller: crate::ingress::DEFAULT_CONTROLLER_NAME.into() }
     }
 
