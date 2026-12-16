@@ -197,7 +197,7 @@ impl HttpClient {
         if !disabled && let Some(body) = request.body().and_then(|b| b.as_bytes()) {
             span.record("adc.http.request.body", String::from_utf8_lossy(body).as_ref());
         }
-        if let Some(collection) = admin_collection(url.path()) {
+        if let Some(collection) = admin_collection(&url, &self.base_url) {
             span.record("adc.resource.collection", collection);
         }
         let recording_span = span.clone();
@@ -365,10 +365,14 @@ fn protocol_version(version: reqwest::Version) -> &'static str {
     }
 }
 
-/// The collection an Admin API path operates on, ids left out:
-/// `/apisix/admin/services/{id}/upstreams` gives `services/upstreams`.
-/// `None` when the path has no `admin` segment or nothing after it.
-fn admin_collection(path: &str) -> Option<String> {
+/// The collection an Admin API request operates on, ids left out:
+/// `/apisix/admin/services/{id}/upstreams` gives `services/upstreams`. The
+/// path prefix of the server URL is skipped, so an `admin` in it is not taken
+/// for the marker. `None` when the path has no `admin` segment or nothing
+/// after it.
+fn admin_collection(url: &Url, base: &Url) -> Option<String> {
+    let prefix = base.path().trim_end_matches('/');
+    let path = url.path().strip_prefix(prefix).unwrap_or(url.path());
     let mut segments = path.split('/').skip_while(|segment| *segment != "admin").skip(1);
     let mut names = Vec::new();
     while let Some(name) = segments.next() {
@@ -428,16 +432,23 @@ mod tests {
 
     #[test]
     fn the_admin_collection_is_read_from_the_path_without_ids() {
-        for (path, expected) in [
-            ("/apisix/admin/routes", Some("routes")),
-            ("/apisix/admin/routes/9dd8ff7c", Some("routes")),
-            ("/apisix/admin/services/00bb/upstreams", Some("services/upstreams")),
-            ("/apisix/admin/consumers/demo-user/credentials", Some("consumers/credentials")),
-            ("/gateway/apisix/admin/plugin_metadata/http-logger", Some("plugin_metadata")),
-            ("/apisix/admin", None),
-            ("/healthz", None),
+        let collection = |base: &str, path: &str| {
+            let base = Url::parse(base).unwrap();
+            let url = Url::parse(&format!("{}{path}", base.as_str().trim_end_matches('/'))).unwrap();
+            admin_collection(&url, &base)
+        };
+        for (base, path, expected) in [
+            ("http://gw", "/apisix/admin/routes", Some("routes")),
+            ("http://gw", "/apisix/admin/routes/9dd8ff7c", Some("routes")),
+            ("http://gw", "/apisix/admin/services/00bb/upstreams", Some("services/upstreams")),
+            ("http://gw", "/apisix/admin/consumers/demo-user/credentials", Some("consumers/credentials")),
+            ("http://gw/gateway", "/apisix/admin/plugin_metadata/http-logger", Some("plugin_metadata")),
+            ("http://gw/admin", "/apisix/admin/routes/r1", Some("routes")),
+            ("http://gw/admin/", "/apisix/admin/routes/r1", Some("routes")),
+            ("http://gw", "/apisix/admin", None),
+            ("http://gw", "/healthz", None),
         ] {
-            assert_eq!(admin_collection(path).as_deref(), expected, "{path}");
+            assert_eq!(collection(base, path).as_deref(), expected, "{base}{path}");
         }
     }
 
