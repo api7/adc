@@ -68,7 +68,7 @@ pub async fn run_pass(
     let mut pushed_any = false;
 
     for round in 1..=MAX_ROUNDS {
-        let remote = match backend.dump().await {
+        let remote = match adc_backend_core::in_phase("dump", backend.dump()).await {
             Ok(remote) => remote,
             Err(error) => return Ok(Outcome::Rejected { message: error.to_string(), quarantine }),
         };
@@ -76,7 +76,7 @@ pub async fn run_pass(
         filter_configuration_by_labels(&mut visible, selector);
         let foreign = foreign_keys(&remote, &visible);
         let remote = FlatConfiguration::from(visible);
-        let events = DifferV4::diff(&local, &remote, Some(&default_value));
+        let events = adc_backend_core::phase_span("diff").in_scope(|| DifferV4::diff(&local, &remote, Some(&default_value)));
         tracing::debug!(round, events = events.len(), foreign = foreign.len(), "diffed the desired state against the gateway");
         quarantine.remove_with_prefix(FOREIGN_PREFIX);
         quarantine.release_changed(&desired_hashes(&events));
@@ -97,7 +97,7 @@ pub async fn run_pass(
 
         tracing::info!(round, events = filtered.len(), "pushing events to the gateway");
         let opts = BackendSyncOptions { concurrent: None, exit_on_failure: Some(false) };
-        let results = match backend.sync(filtered, opts).await {
+        let results = match adc_backend_core::in_phase("sync", backend.sync(filtered, opts)).await {
             Ok(results) => results,
             Err(error) => return Ok(Outcome::Rejected { message: error.to_string(), quarantine }),
         };

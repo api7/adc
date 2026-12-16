@@ -48,12 +48,24 @@ impl<'a> MakeWriter<'a> for RoutingWriter {
     }
 }
 
-pub(crate) fn console_layers(verbose: u8) -> Vec<BoxedLayer> {
-    let log_filter = match verbose {
+/// The console filter when `RUST_LOG` does not say otherwise. At `--verbose 2`
+/// every crate of this workspace logs at debug. It is deliberately a literal
+/// of its own: the exporter has separate defaults, and changing those must not
+/// change what the console prints.
+fn console_spec(verbose: u8) -> &'static str {
+    match verbose {
         0 => "off",
         1 => "warn",
-        _ => "warn,adc_sdk=debug,adc_differ=debug,adc_backend_apisix=debug,adc_cli=debug",
-    };
+        _ => {
+            "warn,adc=debug,adc_sdk=debug,adc_differ=debug,adc_backend_core=debug,\
+             adc_backend_apisix=debug,adc_backend_api7=debug,adc_converter_openapi=debug,\
+             adc_controller=debug"
+        }
+    }
+}
+
+pub(crate) fn console_layers(verbose: u8) -> Vec<BoxedLayer> {
+    let log_filter = console_spec(verbose);
 
     let indicatif_layer = IndicatifLayer::new();
     let show_progress = verbose > 0;
@@ -90,7 +102,7 @@ pub(crate) fn console_layers(verbose: u8) -> Vec<BoxedLayer> {
 /// Every console layer except the spinner layer, which is tied to the real
 /// terminal. `env_filter` only governs the text layer; the others pick their
 /// spans by name.
-fn layers_with_writer<W>(
+pub(crate) fn layers_with_writer<W>(
     verbose: u8,
     interactive: bool,
     writer: W,
@@ -165,6 +177,8 @@ mod tests {
             "pop_frame",
             "popped",
             adc_sdk::SYNC_EVENT_SPAN_NAME,
+            adc_sdk::ADC_TASK_SPAN_NAME,
+            adc_backend_core::PHASE_SPAN_NAME,
             adc_backend_core::HTTP_REQUEST_SPAN_NAME,
         ] {
             assert!(!draws_spinner(name), "{name} should not draw a spinner");
@@ -200,6 +214,32 @@ mod tests {
                 );
                 assert!(!with.contains("internal"), "{with}");
             }
+        }
+    }
+
+    #[test]
+    fn the_default_console_spec_per_verbose() {
+        assert_eq!(console_spec(0), "off");
+        assert_eq!(console_spec(1), "warn");
+        for verbose in [2, 3] {
+            for target in [
+                "adc",
+                "adc_sdk",
+                "adc_differ",
+                "adc_backend_core",
+                "adc_backend_apisix",
+                "adc_backend_api7",
+                "adc_converter_openapi",
+                "adc_controller",
+            ] {
+                assert!(
+                    console_spec(verbose).contains(&format!("{target}=debug")),
+                    "{target}"
+                );
+            }
+            assert!(
+                tracing_subscriber::EnvFilter::try_new(console_spec(verbose)).is_ok()
+            );
         }
     }
 }

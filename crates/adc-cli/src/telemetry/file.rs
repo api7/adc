@@ -73,9 +73,9 @@ mod tests {
     use super::FileSpanExporter;
     use crate::telemetry::testing::Export;
 
+    /// A path next to the test executable, so it follows `CARGO_TARGET_DIR`.
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/telemetry-file-tests");
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join("telemetry-file-tests");
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(format!("{}-{name}.jsonl", std::process::id()))
     }

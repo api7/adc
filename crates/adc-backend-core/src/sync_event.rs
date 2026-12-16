@@ -13,6 +13,25 @@ pub fn record_sync_event_outcome(span: &tracing::Span, error: Option<&str>) {
     }
 }
 
+/// The target of events that exist only for trace export. Console layers
+/// hide this target. It sits under `adc_backend_core`, so any filter that
+/// admits that crate at debug admits these events too.
+pub const EXPORT_ONLY_TARGET: &str = "adc_backend_core::export_only";
+
+const EVENT_VALUE_KEY: &str = "adc.event.value";
+
+/// Attaches the whole `Event` to the current `sync_event` span as a span
+/// event named `adc.event` with the JSON in `adc.event.value`. Debug level
+/// only, because the value is a full resource body.
+pub fn record_event_value(event: &impl serde::Serialize) {
+    if !tracing::enabled!(target: EXPORT_ONLY_TARGET, tracing::Level::DEBUG) {
+        return;
+    }
+    if let Ok(json) = serde_json::to_string(event) {
+        tracing::event!(target: EXPORT_ONLY_TARGET, tracing::Level::DEBUG, { EVENT_VALUE_KEY } = %json, "adc.event");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};

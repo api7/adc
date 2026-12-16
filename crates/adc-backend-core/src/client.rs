@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use adc_sdk::BackendError;
+use opentelemetry_semantic_conventions::attribute as semconv;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::header::{
     AUTHORIZATION, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, SET_COOKIE,
@@ -165,28 +166,39 @@ impl HttpClient {
             request_headers.insert(name.clone(), value.clone());
         }
 
+        // Attribute names from the OpenTelemetry HTTP client conventions come
+        // from the semantic conventions crate. Everything the conventions do
+        // not define lives under `adc.`.
         let span = tracing::debug_span!(
             HTTP_REQUEST_SPAN_NAME,
-            http.request.method = %method,
-            url.full = %redacted_url(&url),
-            server.address = %server_address,
-            server.port = server_port,
-            scope = %self.log_scope.join("/"),
-            description = %description,
-            request_headers = %format_headers(&request_headers),
-            request_body = tracing::field::Empty,
-            http.response.status_code = tracing::field::Empty,
-            network.protocol.version = tracing::field::Empty,
-            response_headers = tracing::field::Empty,
-            response_body = tracing::field::Empty,
-            error.type = tracing::field::Empty,
-            error_message = tracing::field::Empty,
+            otel.name = %method,
+            otel.kind = "client",
+            { semconv::HTTP_REQUEST_METHOD } = %method,
+            { semconv::URL_FULL } = %redacted_url(&url),
+            { semconv::SERVER_ADDRESS } = %server_address,
+            { semconv::SERVER_PORT } = server_port,
+            { semconv::HTTP_RESPONSE_STATUS_CODE } = tracing::field::Empty,
+            { semconv::NETWORK_PROTOCOL_VERSION } = tracing::field::Empty,
+            { semconv::ERROR_TYPE } = tracing::field::Empty,
+            adc.resource.collection = tracing::field::Empty,
+            adc.scope = %self.log_scope.join("/"),
+            adc.description = %description,
+            adc.http.request.headers = %format_headers(&request_headers),
+            adc.http.request.body = tracing::field::Empty,
+            adc.http.response.headers = tracing::field::Empty,
+            adc.http.response.body = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+            otel.status_description = tracing::field::Empty,
         );
-        // `is_disabled` is false only at `--verbose 2` — skips buffering
-        // the response body off the stream otherwise.
+        // The span is disabled unless a layer wants debug level spans (the
+        // console at `--verbose 2`, or trace export). Skips buffering the
+        // response body off the stream otherwise.
         let disabled = span.is_disabled();
         if !disabled && let Some(body) = request.body().and_then(|b| b.as_bytes()) {
-            span.record("request_body", String::from_utf8_lossy(body).as_ref());
+            span.record("adc.http.request.body", String::from_utf8_lossy(body).as_ref());
+        }
+        if let Some(collection) = admin_collection(url.path()) {
+            span.record("adc.resource.collection", collection);
         }
         let recording_span = span.clone();
 
@@ -200,16 +212,20 @@ impl HttpClient {
                     let body = match response.bytes().await {
                         Ok(body) => body,
                         Err(e) => {
-                            recording_span.record("error.type", transport_error_type(&e));
+                            recording_span.record(semconv::ERROR_TYPE, transport_error_type(&e));
                             let error = classify_transport_error(&e, &method, &url);
-                            recording_span.record("error_message", error.to_string());
+                            crate::record_failure(&recording_span, &error.to_string());
                             return Err(error);
                         }
                     };
-                    recording_span.record("http.response.status_code", status.as_u16() as i64);
-                    recording_span.record("network.protocol.version", protocol_version(version));
-                    recording_span.record("response_headers", format_headers(&headers));
-                    recording_span.record("response_body", String::from_utf8_lossy(&body).as_ref());
+                    recording_span.record(semconv::HTTP_RESPONSE_STATUS_CODE, status.as_u16() as i64);
+                    if status.as_u16() >= 400 {
+                        recording_span.record(semconv::ERROR_TYPE, status.as_u16().to_string());
+                        crate::record_failure(&recording_span, &format!("HTTP {}", status.as_u16()));
+                    }
+                    recording_span.record(semconv::NETWORK_PROTOCOL_VERSION, protocol_version(version));
+                    recording_span.record("adc.http.response.headers", format_headers(&headers));
+                    recording_span.record("adc.http.response.body", String::from_utf8_lossy(&body).as_ref());
 
                     // Rebuild a Response from the buffered bytes so the
                     // caller can still `.json()`/`.text()` normally — `url`
@@ -231,9 +247,9 @@ impl HttpClient {
                 }
                 Ok(response) => Ok(response),
                 Err(e) => {
-                    recording_span.record("error.type", transport_error_type(&e));
+                    recording_span.record(semconv::ERROR_TYPE, transport_error_type(&e));
                     let error = classify_transport_error(&e, &method, &url);
-                    recording_span.record("error_message", error.to_string());
+                    crate::record_failure(&recording_span, &error.to_string());
                     Err(error)
                 }
             }
@@ -349,8 +365,21 @@ fn protocol_version(version: reqwest::Version) -> &'static str {
     }
 }
 
-/// Low-cardinality `error.type` classifier — `error_message` carries the
-/// full text.
+/// The collection an Admin API path operates on, ids left out:
+/// `/apisix/admin/services/{id}/upstreams` gives `services/upstreams`.
+/// `None` when the path has no `admin` segment or nothing after it.
+fn admin_collection(path: &str) -> Option<String> {
+    let mut segments = path.split('/').skip_while(|segment| *segment != "admin").skip(1);
+    let mut names = Vec::new();
+    while let Some(name) = segments.next() {
+        names.push(name);
+        segments.next();
+    }
+    (!names.is_empty()).then(|| names.join("/"))
+}
+
+/// Low-cardinality `error.type` classifier. The full text is the span's
+/// status description.
 fn transport_error_type(error: &reqwest::Error) -> &'static str {
     if error.is_timeout() {
         "timeout"
@@ -396,6 +425,21 @@ fn with_source(error: &dyn std::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_admin_collection_is_read_from_the_path_without_ids() {
+        for (path, expected) in [
+            ("/apisix/admin/routes", Some("routes")),
+            ("/apisix/admin/routes/9dd8ff7c", Some("routes")),
+            ("/apisix/admin/services/00bb/upstreams", Some("services/upstreams")),
+            ("/apisix/admin/consumers/demo-user/credentials", Some("consumers/credentials")),
+            ("/gateway/apisix/admin/plugin_metadata/http-logger", Some("plugin_metadata")),
+            ("/apisix/admin", None),
+            ("/healthz", None),
+        ] {
+            assert_eq!(admin_collection(path).as_deref(), expected, "{path}");
+        }
+    }
 
     #[test]
     fn leaves_unreserved_characters_alone() {

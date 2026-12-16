@@ -105,9 +105,10 @@ impl Operator {
         name = SYNC_EVENT_SPAN_NAME,
         skip_all,
         fields(
-            resource_type = %event.resource_type,
-            resource_name = %event.resource_name,
-            event_type = ?event.event_type(),
+            otel.name = %format!("{:?} {}", event.event_type(), event.resource_type),
+            adc.resource.type = %event.resource_type,
+            adc.resource.name = %event.resource_name,
+            adc.event.type = ?event.event_type(),
             otel.status_code = tracing::field::Empty,
             otel.status_description = tracing::field::Empty,
         )
@@ -119,6 +120,7 @@ impl Operator {
     // large.
     #[allow(clippy::result_large_err)]
     async fn apply(&self, event: Event) -> Result<BackendSyncResult, (Event, BackendError)> {
+        adc_backend_core::record_event_value(&event);
         let outcome = self.operate(&event).await;
 
         let error_text = outcome.as_ref().err().map(ToString::to_string);
@@ -261,10 +263,11 @@ fn report_cascaded(
     for child in children {
         let _span = tracing::info_span!(
             SYNC_EVENT_SPAN_NAME,
-            resource_type = %child.resource_type,
-            resource_name = %child.resource_name,
-            event_type = ?child.event_type(),
-            cascaded_by = %cascaded_by,
+            otel.name = %format!("{:?} {}", child.event_type(), child.resource_type),
+            adc.resource.type = %child.resource_type,
+            adc.resource.name = %child.resource_name,
+            adc.event.type = ?child.event_type(),
+            adc.cascaded_by = %cascaded_by,
             otel.status_code = "OK",
         );
     }
@@ -582,7 +585,7 @@ mod tests {
         assert_eq!(
             spans,
             ["child-1", "child-2"].map(|child| format!(
-                "sync_event resource_type=route resource_name={child} event_type=Delete cascaded_by=service \"svc1\" otel.status_code=\"OK\""
+                "sync_event otel.name=Delete route adc.resource.type=route adc.resource.name={child} adc.event.type=Delete adc.cascaded_by=service \"svc1\" otel.status_code=\"OK\""
             ))
         );
     }

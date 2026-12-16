@@ -27,10 +27,10 @@ impl SpanFields {
 impl Visit for SpanFields {
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
-            "resource_type" => self.resource_type = value.to_string(),
-            "resource_name" => self.resource_name = value.to_string(),
-            "event_type" => self.event_type = value.to_string(),
-            "cascaded_by" => self.cascaded_by = Some(value.to_string()),
+            "adc.resource.type" => self.resource_type = value.to_string(),
+            "adc.resource.name" => self.resource_name = value.to_string(),
+            "adc.event.type" => self.event_type = value.to_string(),
+            "adc.cascaded_by" => self.cascaded_by = Some(value.to_string()),
             "otel.status_description" => self.error = Some(value.to_string()),
             _ => {}
         }
@@ -38,10 +38,10 @@ impl Visit for SpanFields {
 
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         match field.name() {
-            "resource_type" => self.resource_type = format!("{value:?}"),
-            "resource_name" => self.resource_name = format!("{value:?}"),
-            "event_type" => self.event_type = format!("{value:?}"),
-            "cascaded_by" => self.cascaded_by = Some(format!("{value:?}")),
+            "adc.resource.type" => self.resource_type = format!("{value:?}"),
+            "adc.resource.name" => self.resource_name = format!("{value:?}"),
+            "adc.event.type" => self.event_type = format!("{value:?}"),
+            "adc.cascaded_by" => self.cascaded_by = Some(format!("{value:?}")),
             "otel.status_description" => self.error = Some(format!("{value:?}")),
             _ => {}
         }
@@ -88,9 +88,9 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             let span = tracing::info_span!(
                 "sync_event",
-                resource_type = "route",
-                resource_name = "r1",
-                event_type = "Create",
+                adc.resource.type = "route",
+                adc.resource.name = "r1",
+                adc.event.type = "Create",
                 otel.status_code = tracing::field::Empty,
                 otel.status_description = tracing::field::Empty,
             );

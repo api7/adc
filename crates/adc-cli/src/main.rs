@@ -68,6 +68,8 @@ async fn main() {
         Ok(()) if is_daemon => {}
         Ok(()) => progress::finish_ok(),
         Err(CliError::AlreadyReported) => std::process::exit(1),
+        // The exit code a shell reports for a process killed by SIGINT.
+        Err(CliError::Interrupted) => std::process::exit(130),
         // The controller promises one log object per line in the JSON format,
         // so its failure goes through the logger too.
         Err(err) if is_controller => {
@@ -99,7 +101,32 @@ fn task_name(command: &Command) -> Option<&'static str> {
 
 async fn run(command: Command) -> Result<(), CliError> {
     let span = task_name(&command).map_or_else(tracing::Span::none, |task| telemetry::task_span(task, "cli"));
-    dispatch(command).instrument(span).await
+    // Ctrl-C closes the trace so the flush in `main` still exports it. Only
+    // one-shot commands do this, the daemons handle the signal themselves.
+    let interrupted = async {
+        if span.is_none() {
+            std::future::pending::<()>().await;
+        } else {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    };
+    let result = tokio::select! {
+        result = dispatch(command).instrument(span.clone()) => result,
+        () = interrupted => Err(CliError::Interrupted),
+    };
+    if let Err(error) = &result {
+        adc_backend_core::record_failure(&span, &failure_text(error));
+    }
+    result
+}
+
+/// The status description of a failed task. An error whose text was already
+/// printed per event has no message of its own.
+fn failure_text(error: &CliError) -> String {
+    match error {
+        CliError::AlreadyReported => "failed, details were reported as they happened".to_string(),
+        other => other.to_string(),
+    }
 }
 
 async fn dispatch(command: Command) -> Result<(), CliError> {
@@ -225,7 +252,7 @@ async fn cmd_sync(args: SyncArgs) -> Result<(), CliError> {
     } else if progress::verbose() == 1 {
         logging::sync_report::start(total as u64);
     }
-    let sync_result = backend.sync(events, opts).await;
+    let sync_result = adc_backend_core::in_phase("sync", backend.sync(events, opts)).await;
     logging::sync_slots::finish();
     logging::sync_report::finish();
     let results = sync_result.map_err(|err| {
@@ -409,6 +436,12 @@ mod tests {
     }
 
     #[test]
+    fn an_already_reported_failure_still_has_a_status_description() {
+        assert!(!failure_text(&CliError::AlreadyReported).is_empty());
+        assert_eq!(failure_text(&CliError::msg("boom")), "boom");
+    }
+
+    #[test]
     fn daemons_have_no_cli_root_span() {
         assert_eq!(task(&["ingress-server"]), None);
         assert_eq!(task(&["controller", "--lease-namespace", "ns"]), None);
@@ -424,5 +457,10 @@ mod tests {
         let spans = export.spans();
         let roots: Vec<_> = spans.iter().filter(|span| span.name == "adc lint").collect();
         assert_eq!(roots.len(), 1, "{spans:?}");
+        assert!(
+            matches!(roots[0].status, opentelemetry::trace::Status::Error { .. }),
+            "a failed command marks its trace failed: {:?}",
+            roots[0].status
+        );
     }
 }

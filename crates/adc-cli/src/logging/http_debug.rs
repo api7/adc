@@ -7,6 +7,7 @@
 //! span folds into that event's buffered block instead of interleaving
 //! with concurrent events; outside a sync, prints immediately.
 
+use opentelemetry_semantic_conventions::attribute as semconv;
 use adc_backend_core::HTTP_REQUEST_SPAN_NAME;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -124,13 +125,13 @@ impl Visit for SpanFields {
     }
 
     fn record_i64(&mut self, field: &Field, value: i64) {
-        if field.name() == "http.response.status_code" {
+        if field.name() == semconv::HTTP_RESPONSE_STATUS_CODE {
             self.status_code = u16::try_from(value).ok();
         }
     }
 
     fn record_u64(&mut self, field: &Field, value: u64) {
-        if field.name() == "http.response.status_code" {
+        if field.name() == semconv::HTTP_RESPONSE_STATUS_CODE {
             self.status_code = u16::try_from(value).ok();
         }
     }
@@ -139,15 +140,16 @@ impl Visit for SpanFields {
 impl SpanFields {
     fn set(&mut self, name: &str, value: String) {
         match name {
-            "scope" => self.scope = value,
-            "description" => self.description = value,
-            "http.request.method" => self.method = value,
-            "url.full" => self.url = value,
-            "request_headers" => self.request_headers = value,
-            "request_body" => self.request_body = value,
-            "response_headers" => self.response_headers = value,
-            "response_body" => self.response_body = value,
-            "error_message" => self.error_message = value,
+            "adc.scope" => self.scope = value,
+            "adc.description" => self.description = value,
+            semconv::HTTP_REQUEST_METHOD => self.method = value,
+            semconv::URL_FULL => self.url = value,
+            "adc.http.request.headers" => self.request_headers = value,
+            "adc.http.request.body" => self.request_body = value,
+            "adc.http.response.headers" => self.response_headers = value,
+            "adc.http.response.body" => self.response_body = value,
+            // A transport failure has no response, its message is the status description.
+            "otel.status_description" => self.error_message = value,
             _ => {}
         }
     }

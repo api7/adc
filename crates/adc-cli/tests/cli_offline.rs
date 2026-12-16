@@ -177,11 +177,11 @@ fn spawn_trace_receiver() -> (String, std::sync::mpsc::Receiver<Vec<u8>>) {
     (url, receiver)
 }
 
-fn exported_bodies(receiver: &std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
+fn exported_bodies(receiver: &std::sync::mpsc::Receiver<Vec<u8>>, until: &str) -> Vec<u8> {
     let mut all = Vec::new();
     while let Ok(body) = receiver.recv_timeout(std::time::Duration::from_secs(10)) {
         all.extend(body);
-        if all.windows(b"adc lint".len()).any(|window| window == b"adc lint") {
+        if all.windows(until.len()).any(|window| window == until.as_bytes()) {
             break;
         }
     }
@@ -201,7 +201,7 @@ fn a_successful_command_exports_its_root_span_to_the_trace_endpoint() {
         .expect("failed to run the adc binary");
 
     assert!(output.status.success(), "{}", stderr(&output));
-    let body = exported_bodies(&receiver);
+    let body = exported_bodies(&receiver, "adc lint");
     assert!(body.windows(8).any(|window| window == b"adc lint"), "exported {} bytes", body.len());
 }
 
@@ -217,8 +217,36 @@ fn a_failing_command_still_exports_its_root_span_before_it_exits() {
         .expect("failed to run the adc binary");
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    let body = exported_bodies(&receiver);
+    let body = exported_bodies(&receiver, "adc lint");
     assert!(body.windows(8).any(|window| window == b"adc lint"), "exported {} bytes", body.len());
+}
+
+/// A command stuck on an unresponsive gateway and then interrupted is the
+/// case where its trace is most wanted.
+#[test]
+fn an_interrupted_command_exports_its_root_span_and_exits_130() {
+    let dir = scratch_dir("trace_export_interrupt");
+    let (endpoint, receiver) = spawn_trace_receiver();
+    let gateway = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", gateway.local_addr().unwrap());
+
+    let mut child = command(&dir)
+        .args(["ping", "--server", &server, "--token", "secret"])
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // The gateway accepts the connection and never answers.
+    let (_held, _) = gateway.accept().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    // SAFETY: the pid is this test's own still running child.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(130));
+    let body = exported_bodies(&receiver, "adc ping");
+    assert!(body.windows(8).any(|window| window == b"adc ping"), "exported {} bytes", body.len());
 }
 
 #[test]

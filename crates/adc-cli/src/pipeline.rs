@@ -241,6 +241,21 @@ pub async fn load_local(
     managed_by_label: bool,
     lint: bool,
 ) -> Result<Configuration, CliError> {
+    adc_backend_core::in_phase(
+        "load",
+        load_local_files(files, include, exclude, label_selector, managed_by_label, lint),
+    )
+    .await
+}
+
+async fn load_local_files(
+    files: &[PathBuf],
+    include: &HashSet<ResourceType>,
+    exclude: &HashSet<ResourceType>,
+    label_selector: &HashMap<String, String>,
+    managed_by_label: bool,
+    lint: bool,
+) -> Result<Configuration, CliError> {
     let mut files = config::read_files(files).await?;
     for (_, value) in &mut files {
         config::replace_env_vars(value);
@@ -337,10 +352,13 @@ pub async fn load_remote(
     exclude: &HashSet<ResourceType>,
     label_selector: &HashMap<String, String>,
 ) -> Result<Configuration, CliError> {
-    let mut configuration = backend.dump().await?;
-    config::filter_resource_types(&mut configuration, include, exclude);
-    config::filter_by_labels(&mut configuration, label_selector);
-    Ok(configuration)
+    adc_backend_core::in_phase("dump", async {
+        let mut configuration = backend.dump().await?;
+        config::filter_resource_types(&mut configuration, include, exclude);
+        config::filter_by_labels(&mut configuration, label_selector);
+        Ok::<_, CliError>(configuration)
+    })
+    .await
 }
 
 pub async fn diff(
@@ -348,10 +366,13 @@ pub async fn diff(
     local: &Configuration,
     remote: &Configuration,
 ) -> Result<Vec<Event>, CliError> {
-    let default_value = backend.default_value().await?;
-    let local = FlatConfiguration::from(local.clone());
-    let remote = FlatConfiguration::from(remote.clone());
-    Ok(DifferV4::diff(&local, &remote, Some(&default_value)))
+    adc_backend_core::in_phase("diff", async {
+        let default_value = backend.default_value().await?;
+        let local = FlatConfiguration::from(local.clone());
+        let remote = FlatConfiguration::from(remote.clone());
+        Ok::<_, CliError>(DifferV4::diff(&local, &remote, Some(&default_value)))
+    })
+    .await
 }
 
 #[cfg(test)]

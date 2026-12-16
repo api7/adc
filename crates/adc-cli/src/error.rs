@@ -22,6 +22,10 @@ pub enum CliError {
     /// only needs the exit code, not a second copy of the same text.
     #[error("")]
     AlreadyReported,
+
+    /// The command was interrupted with Ctrl-C after its trace was closed.
+    #[error("interrupted")]
+    Interrupted,
 }
 
 impl CliError {

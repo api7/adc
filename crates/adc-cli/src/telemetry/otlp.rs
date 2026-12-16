@@ -8,48 +8,58 @@ use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::{EnvFilter, Layer};
 
 use super::BoxedLayer;
-use super::config::ExportConfig;
+use super::config::ExportTarget;
 use super::file::FileSpanExporter;
 use super::rooted::RootedExport;
 
-/// One provider feeding every exporter the environment asks for. The OTLP
-/// endpoint and headers come from the standard `OTEL_EXPORTER_OTLP_*`
-/// variables. `service.name` is `adc` unless `OTEL_SERVICE_NAME` says
-/// otherwise. `mode_name` becomes the `adc.mode` attribute. An exporter that
-/// cannot be built is skipped silently, and `None` means none could be.
-pub(crate) fn provider(
-    mode_name: &'static str,
-    config: &ExportConfig,
-) -> Option<SdkTracerProvider> {
+/// One provider feeding the exporter `target` names. The OTLP endpoint and
+/// headers come from the standard `OTEL_EXPORTER_OTLP_*` variables.
+/// `service.name` is `adc` unless `OTEL_SERVICE_NAME` or
+/// `OTEL_RESOURCE_ATTRIBUTES` says otherwise. `mode_name` becomes the
+/// `adc.mode` attribute. `None` means the exporter could not be built.
+pub(crate) fn provider(mode_name: &'static str, target: &ExportTarget) -> Option<SdkTracerProvider> {
     let mut resource = Resource::builder().with_attributes([
         KeyValue::new("adc.mode", mode_name),
         KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
     ]);
-    if std::env::var_os("OTEL_SERVICE_NAME").is_none() {
+    if !names_a_service(|key| std::env::var(key).ok()) {
         resource = resource.with_service_name("adc");
     }
-    let mut builder = SdkTracerProvider::builder().with_resource(resource.build());
-    let mut any = false;
-    if config.otlp
-        && let Ok(exporter) = SpanExporter::builder().with_http().build()
-    {
-        builder = builder.with_batch_exporter(exporter);
-        any = true;
+    let builder = SdkTracerProvider::builder().with_resource(resource.build());
+    Some(match target {
+        ExportTarget::Otlp => builder.with_batch_exporter(SpanExporter::builder().with_http().build().ok()?),
+        ExportTarget::File(path) => builder.with_batch_exporter(FileSpanExporter::create(path).ok()?),
     }
-    if let Some(path) = &config.file
-        && let Ok(exporter) = FileSpanExporter::create(path)
-    {
-        builder = builder.with_batch_exporter(exporter);
-        any = true;
-    }
-    any.then(|| builder.build())
+    .build())
+}
+
+/// Whether the environment already sets `service.name`.
+fn names_a_service(get: impl Fn(&str) -> Option<String>) -> bool {
+    get("OTEL_SERVICE_NAME").is_some()
+        || get("OTEL_RESOURCE_ATTRIBUTES").is_some_and(|attributes| {
+            attributes
+                .split(',')
+                .any(|pair| pair.split('=').next().is_some_and(|key| key.trim() == "service.name"))
+        })
 }
 
 /// Exports the spans under a task root that `filter` admits. The exporter's
 /// own diagnostics and the progress display's spans are never exported.
 pub(crate) fn export_layer(tracer: SdkTracer, filter: EnvFilter) -> BoxedLayer {
-    RootedExport::new(tracing_opentelemetry::layer().with_tracer(tracer))
-        .with_filter(filter.and(filter_fn(|metadata| {
+    // The root span is always admitted, otherwise a `RUST_LOG` that names
+    // only some crates would leave every span without a root and export
+    // nothing.
+    let admitted = filter.or(filter_fn(|metadata| {
+        metadata.name() == adc_sdk::ADC_TASK_SPAN_NAME
+    }));
+    RootedExport::new(
+        tracing_opentelemetry::layer()
+            .with_tracer(tracer)
+            // `busy_ns`, `idle_ns` and `target` are not OpenTelemetry attributes.
+            .with_tracked_inactivity(false)
+            .with_target(false),
+    )
+        .with_filter(admitted.and(filter_fn(|metadata| {
             !metadata.target().starts_with("opentelemetry")
                 && !matches!(
                     metadata.name(),
@@ -83,17 +93,12 @@ mod tests {
     }
 
     #[test]
-    fn verbose_zero_exports_nothing_even_when_rust_log_is_trace() {
-        assert_eq!(exported_count(cli_export_filter(0, Some("trace"))), 0);
-    }
-
-    #[test]
     fn verbose_one_exports_the_task_root() {
         assert_eq!(exported_count(cli_export_filter(1, None)), 1);
         assert_eq!(
             exported_count(cli_export_filter(1, Some("warn"))),
-            0,
-            "RUST_LOG can raise the bar"
+            1,
+            "the root is admitted whatever RUST_LOG says"
         );
     }
 
@@ -143,5 +148,127 @@ mod tests {
             .find(|span| span.name == "http_request")
             .unwrap();
         assert_eq!(http.parent_span_id, root.span_context.span_id());
+    }
+
+    #[test]
+    fn a_service_name_in_the_environment_is_kept() {
+        let get = |vars: &'static [(&'static str, &'static str)]| {
+            move |key: &str| {
+                vars.iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| value.to_string())
+            }
+        };
+        assert!(!names_a_service(get(&[])));
+        assert!(names_a_service(get(&[("OTEL_SERVICE_NAME", "x")])));
+        assert!(names_a_service(get(&[(
+            "OTEL_RESOURCE_ATTRIBUTES",
+            "team=a, service.name=x"
+        )])));
+        assert!(!names_a_service(get(&[(
+            "OTEL_RESOURCE_ATTRIBUTES",
+            "service.namespace=a"
+        )])));
+    }
+
+    #[test]
+    fn the_root_is_exported_even_when_the_filter_names_only_other_crates() {
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let layer = export_layer(
+            provider.tracer("test"),
+            tracing_subscriber::EnvFilter::new("adc_backend_apisix=debug"),
+        );
+        let subscriber = tracing_subscriber::registry().with(layer);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info_span!(adc_sdk::ADC_TASK_SPAN_NAME).in_scope(|| {
+                tracing::info_span!(target: "adc_backend_apisix", "child").in_scope(|| {});
+            });
+        });
+        let names: Vec<_> = exporter
+            .get_finished_spans()
+            .unwrap()
+            .into_iter()
+            .map(|span| span.name.to_string())
+            .collect();
+        assert_eq!(names, ["child", "adc_task"]);
+    }
+
+    #[test]
+    fn a_failed_sync_event_is_exported_with_an_error_status_and_its_description() {
+        use opentelemetry::trace::Status;
+
+        let export = crate::telemetry::testing::Export::start();
+        tracing::info_span!(adc_sdk::ADC_TASK_SPAN_NAME).in_scope(|| {
+            let span = tracing::info_span!(
+                adc_sdk::SYNC_EVENT_SPAN_NAME,
+                otel.status_code = tracing::field::Empty,
+                otel.status_description = tracing::field::Empty,
+            );
+            adc_backend_core::record_sync_event_outcome(&span, Some("boom"));
+        });
+        let spans = export.spans();
+        let event = spans
+            .iter()
+            .find(|span| span.name == adc_sdk::SYNC_EVENT_SPAN_NAME)
+            .unwrap();
+        assert_eq!(event.status, Status::Error { description: "boom".into() });
+    }
+
+    #[test]
+    fn the_whole_event_is_exported_as_a_span_event_at_debug_level_only() {
+        let event = serde_json::json!({"resource_type": "route", "new": {"name": "r"}});
+        let attribute = |export: &crate::telemetry::testing::Export| {
+            let spans = export.spans();
+            let span = spans.iter().find(|span| span.name == adc_sdk::SYNC_EVENT_SPAN_NAME)?;
+            let event = span.events.iter().find(|event| event.name == "adc.event")?;
+            event
+                .attributes
+                .iter()
+                .find(|attribute| attribute.key.as_str() == "adc.event.value")
+                .map(|attribute| attribute.value.to_string())
+        };
+
+        let export = crate::telemetry::testing::Export::start();
+        tracing::info_span!(adc_sdk::ADC_TASK_SPAN_NAME).in_scope(|| {
+            tracing::info_span!(adc_sdk::SYNC_EVENT_SPAN_NAME)
+                .in_scope(|| adc_backend_core::record_event_value(&event));
+        });
+        assert_eq!(attribute(&export), Some(event.to_string()));
+        drop(export);
+
+        // At info level the value is neither built nor exported.
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder().with_simple_exporter(exporter.clone()).build();
+        let layer = export_layer(provider.tracer("test"), tracing_subscriber::EnvFilter::new("info"));
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+            tracing::info_span!(adc_sdk::ADC_TASK_SPAN_NAME).in_scope(|| {
+                tracing::info_span!(adc_sdk::SYNC_EVENT_SPAN_NAME)
+                    .in_scope(|| adc_backend_core::record_event_value(&event));
+            });
+        });
+        let spans = exporter.get_finished_spans().unwrap();
+        assert!(spans.iter().all(|span| span.events.is_empty()), "{spans:?}");
+    }
+
+    #[test]
+    fn the_export_only_event_is_hidden_from_the_console() {
+        use tracing::Level;
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let buffer = crate::telemetry::testing::Buffer::default();
+        let writer = buffer.clone();
+        let layers = crate::logging::layers_with_writer(
+            2,
+            false,
+            move || writer.clone(),
+            tracing_subscriber::EnvFilter::new("trace"),
+        );
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(layers), || {
+            tracing::event!(target: adc_backend_core::EXPORT_ONLY_TARGET, Level::DEBUG, "adc.event");
+        });
+        assert_eq!(buffer.text(), "");
     }
 }

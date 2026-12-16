@@ -49,6 +49,7 @@ tracing-subscriber = "0.3"
 tracing-opentelemetry = { version = "0.34", default-features = false }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry-semantic-conventions = { version = "0.33", default-features = false }
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "trace", "with-serde"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls", "trace"] }
 adc-sdk = { path = "crates/adc-sdk" }

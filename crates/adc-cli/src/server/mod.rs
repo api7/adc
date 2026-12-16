@@ -358,11 +358,32 @@ mod tests {
         let spans = export.spans();
         let mut names: Vec<_> = spans.iter().map(|span| span.name.to_string()).collect();
         names.sort();
-        assert_eq!(names, ["adc sync", "adc validate"]);
+        assert_eq!(names, ["PUT /sync", "PUT /validate"]);
         for span in &spans {
             let mode = span.attributes.iter().find(|attribute| attribute.key.as_str() == "adc.mode");
             assert_eq!(mode.map(|attribute| attribute.value.to_string()).as_deref(), Some("ingress-server"));
         }
+    }
+
+    #[tokio::test]
+    async fn a_client_error_leaves_the_server_span_unset_and_a_server_error_fails_it() {
+        use opentelemetry::trace::{SpanKind, Status};
+
+        let export = crate::telemetry::testing::Export::start();
+        let (status, _) = send(adc_router(), "PUT", "/sync", "not json").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        crate::telemetry::run_request("sync", "PUT", "/sync", async {
+            (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response()
+        })
+        .await;
+
+        let spans = export.spans();
+        let roots: Vec<_> = spans.iter().filter(|span| span.name == "PUT /sync").collect();
+        assert_eq!(roots.len(), 2);
+        assert!(roots.iter().all(|span| span.span_kind == SpanKind::Server));
+        let statuses: Vec<_> = roots.iter().map(|span| span.status.clone()).collect();
+        assert!(statuses.contains(&Status::Unset), "{statuses:?}");
+        assert!(statuses.contains(&Status::Error { description: "HTTP 500".into() }), "{statuses:?}");
     }
 
     #[tokio::test]
@@ -381,11 +402,18 @@ mod tests {
         let _ = answers;
 
         let spans = export.spans();
-        let roots: Vec<_> = spans.iter().filter(|span| span.name == "adc sync").collect();
+        let roots: Vec<_> = spans.iter().filter(|span| span.name == "PUT /sync").collect();
         assert_eq!(roots.len(), 2, "{spans:?}");
         assert_ne!(roots[0].span_context.trace_id(), roots[1].span_context.trace_id());
-        assert!(spans.iter().any(|span| span.name == "http_request"), "the requests reach the backend client: {:?}", spans.iter().map(|span| span.name.to_string()).collect::<Vec<_>>());
-        for span in spans.iter().filter(|span| span.name != "adc sync") {
+        assert!(spans.iter().any(|span| span.name == "GET"), "the requests reach the backend client: {:?}", spans.iter().map(|span| span.name.to_string()).collect::<Vec<_>>());
+        let request = spans.iter().find(|span| span.name == "GET").unwrap();
+        assert_eq!(request.span_kind, opentelemetry::trace::SpanKind::Client);
+        assert!(matches!(request.status, opentelemetry::trace::Status::Error { .. }), "{:?}", request.status);
+        let keys: Vec<_> = request.attributes.iter().map(|attribute| attribute.key.as_str()).collect();
+        for expected in ["http.request.method", "url.full", "server.address", "server.port", "error.type"] {
+            assert!(keys.contains(&expected), "{expected} is missing from {keys:?}");
+        }
+        for span in spans.iter().filter(|span| span.name != "PUT /sync") {
             let parent = spans.iter().find(|other| other.span_context.span_id() == span.parent_span_id);
             let parent = parent.unwrap_or_else(|| panic!("{} has no parent in the export", span.name));
             assert_eq!(parent.span_context.trace_id(), span.span_context.trace_id());

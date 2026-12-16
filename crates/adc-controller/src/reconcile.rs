@@ -212,10 +212,18 @@ async fn sync_group(
                 adc.backend.name = %key.backend,
                 adc.reason = trigger.reason,
                 otel.name = "adc sync",
+                otel.status_code = tracing::field::Empty,
+                otel.status_description = tracing::field::Empty,
             );
             let outcome = run_pass(target.backend.as_ref(), target.kind, &merged.merged, &target.selector, held)
-                .instrument(task)
-                .await?;
+                .instrument(task.clone())
+                .await;
+            match &outcome {
+                Err(error) => adc_backend_core::record_failure(&task, &error.to_string()),
+                Ok(Outcome::Rejected { message, .. }) => adc_backend_core::record_failure(&task, message),
+                Ok(_) => {}
+            }
+            let outcome = outcome?;
             state.last_synced = match &outcome {
                 Outcome::Synced { quarantine } | Outcome::Skipped { quarantine } => Some((marker.0, fingerprint(quarantine))),
                 Outcome::Rejected { .. } => None,
@@ -914,23 +922,32 @@ mod tests {
 
     /// The fields of every task root span created while it is installed.
     #[derive(Clone, Default)]
-    struct RootSpans(Arc<std::sync::Mutex<Vec<HashMap<String, String>>>>);
+    struct RootSpans(Arc<std::sync::Mutex<Vec<HashMap<String, String>>>>, Arc<std::sync::Mutex<HashMap<u64, usize>>>);
+
+    struct Fields<'a>(&'a mut HashMap<String, String>);
+    impl tracing::field::Visit for Fields<'_> {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.entry(field.name().to_string()).or_insert_with(|| format!("{value:?}"));
+        }
+    }
 
     impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RootSpans {
-        fn on_new_span(&self, attrs: &tracing::span::Attributes<'_>, _id: &tracing::span::Id, _ctx: tracing_subscriber::layer::Context<'_, S>) {
-            struct Fields(HashMap<String, String>);
-            impl tracing::field::Visit for Fields {
-                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-                    self.0.insert(field.name().to_string(), value.to_string());
-                }
-                fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                    self.0.entry(field.name().to_string()).or_insert_with(|| format!("{value:?}"));
-                }
-            }
+        fn on_new_span(&self, attrs: &tracing::span::Attributes<'_>, id: &tracing::span::Id, _ctx: tracing_subscriber::layer::Context<'_, S>) {
             if attrs.metadata().name() == adc_sdk::ADC_TASK_SPAN_NAME {
-                let mut fields = Fields(HashMap::new());
-                attrs.record(&mut fields);
-                self.0.lock().unwrap().push(fields.0);
+                let mut fields = HashMap::new();
+                attrs.record(&mut Fields(&mut fields));
+                let mut roots = self.0.lock().unwrap();
+                self.1.lock().unwrap().insert(id.into_u64(), roots.len());
+                roots.push(fields);
+            }
+        }
+
+        fn on_record(&self, id: &tracing::span::Id, values: &tracing::span::Record<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
+            if let Some(index) = self.1.lock().unwrap().get(&id.into_u64()).copied() {
+                values.record(&mut Fields(&mut self.0.lock().unwrap()[index]));
             }
         }
     }
@@ -958,6 +975,21 @@ mod tests {
             assert_eq!(fields["adc.mode"], "controller");
             assert_eq!(fields["otel.name"], "adc sync");
         }
+    }
+
+    #[tokio::test]
+    async fn a_rejected_push_marks_its_root_span_as_an_error() {
+        let (backend, ctx) = setup(Scripted::new(), BackendType::Apisix);
+        *backend.dump_error.lock().unwrap() = Some("gateway down".into());
+        let snapshot = cluster(vec![web_ingress("web", "ours", 1)], &["10.0.0.1"]);
+        let (roots, _guard) = capture_roots();
+
+        run_with(&ctx, &[], &snapshot, &mut States::new(), Force::None).await;
+
+        let roots = roots.0.lock().unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0]["otel.status_code"], "ERROR");
+        assert!(roots[0]["otel.status_description"].contains("gateway down"), "{:?}", roots[0]);
     }
 
     #[tokio::test]

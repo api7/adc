@@ -34,6 +34,7 @@ opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry-proto = { workspace = true }
+opentelemetry-semantic-conventions = { workspace = true }
 indicatif = "0.18"
 jiff = { workspace = true }
 http = { workspace = true }

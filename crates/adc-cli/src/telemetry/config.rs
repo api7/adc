@@ -1,62 +1,56 @@
-//! Which exporters the environment turns on.
+//! Which exporter the environment turns on.
 
-/// Standard OpenTelemetry variables decide whether and where traces go.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct ExportConfig {
-    /// Export to an OTLP endpoint over HTTP.
-    pub otlp: bool,
-    /// Append OTLP JSON Lines to this file, from a `file://` endpoint.
-    pub file: Option<std::path::PathBuf>,
+use std::path::PathBuf;
+
+/// Where traces go.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ExportTarget {
+    /// An OTLP HTTP endpoint, handled by the SDK exporter.
+    Otlp,
+    /// OTLP JSON Lines appended to this file.
+    File(PathBuf),
 }
 
-impl ExportConfig {
-    /// `get` reads one environment variable. `OTEL_SDK_DISABLED=true` turns
-    /// every exporter off. The effective endpoint is the traces one, else the
-    /// general one. A `file:///absolute/path` endpoint is taken before the
-    /// SDK sees it and writes JSON Lines to that path, anything else goes to
-    /// the SDK's OTLP HTTP exporter.
-    pub(crate) fn from_env(get: impl Fn(&str) -> Option<String>) -> Self {
-        let disabled =
-            get("OTEL_SDK_DISABLED").is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
-        let endpoint = [
-            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-        ]
-        .into_iter()
-        .filter_map(&get)
-        .find(|value| !value.trim().is_empty());
-        let (Some(endpoint), false) = (endpoint, disabled) else {
-            return Self::default();
-        };
-        let endpoint = endpoint.trim();
-        if endpoint.len() >= 5 && endpoint[..5].eq_ignore_ascii_case("file:") {
-            return Self {
-                otlp: false,
-                file: file_path(endpoint),
-            };
-        }
-        Self {
-            otlp: true,
-            file: None,
-        }
+/// `get` reads one environment variable. `OTEL_SDK_DISABLED=true` turns
+/// export off. The effective endpoint is the traces one, else the general
+/// one. A `file:///absolute/path` endpoint is taken before the SDK sees it
+/// and writes JSON Lines to that path, anything else goes to the SDK's OTLP
+/// HTTP exporter.
+pub(crate) fn export_target(get: &dyn Fn(&str) -> Option<String>) -> Option<ExportTarget> {
+    if get("OTEL_SDK_DISABLED").is_some_and(|value| value.trim().eq_ignore_ascii_case("true")) {
+        return None;
     }
+    let endpoint = [
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+    ]
+    .into_iter()
+    .filter_map(get)
+    .find(|value| !value.trim().is_empty())?;
+    let endpoint = endpoint.trim();
+    if endpoint
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+    {
+        return file_path(endpoint).map(ExportTarget::File);
+    }
+    Some(ExportTarget::Otlp)
 }
 
 /// The path of a `file:///absolute/path` URL. Relative paths, a host part
 /// and the bare root are not accepted.
-fn file_path(url: &str) -> Option<std::path::PathBuf> {
-    let path = url
-        .get(7..)
-        .filter(|_| url[..7].eq_ignore_ascii_case("file://"))?;
-    (path.starts_with('/') && path.len() > 1).then(|| path.into())
+fn file_path(url: &str) -> Option<PathBuf> {
+    let (scheme, path) = (url.get(..7)?, url.get(7..)?);
+    (scheme.eq_ignore_ascii_case("file://") && path.starts_with('/') && path.len() > 1)
+        .then(|| path.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn config(vars: &[(&str, &str)]) -> ExportConfig {
-        ExportConfig::from_env(|key| {
+    fn target(vars: &[(&str, &str)]) -> Option<ExportTarget> {
+        export_target(&|key| {
             vars.iter()
                 .find(|(name, _)| *name == key)
                 .map(|(_, value)| value.to_string())
@@ -65,32 +59,35 @@ mod tests {
 
     #[test]
     fn an_endpoint_variable_turns_the_otlp_export_on() {
-        assert!(!config(&[]).otlp);
-        assert!(config(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")]).otlp);
-        assert!(
-            config(&[(
+        assert_eq!(target(&[]), None);
+        assert_eq!(
+            target(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")]),
+            Some(ExportTarget::Otlp)
+        );
+        assert_eq!(
+            target(&[(
                 "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
                 "http://localhost:4318/v1/traces"
-            )])
-            .otlp
+            )]),
+            Some(ExportTarget::Otlp)
         );
     }
 
     #[test]
     fn an_empty_endpoint_leaves_the_export_off() {
-        assert!(!config(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "  ")]).otlp);
+        assert_eq!(target(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "  ")]), None);
     }
 
     #[test]
     fn a_file_url_endpoint_selects_the_file_export_instead_of_otlp() {
-        let exported = config(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "file:///work/trace.jsonl")]);
-        assert!(!exported.otlp);
         assert_eq!(
-            exported.file,
-            Some(std::path::PathBuf::from("/work/trace.jsonl"))
+            target(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "file:///work/trace.jsonl")]),
+            Some(ExportTarget::File("/work/trace.jsonl".into()))
         );
-        let signal = config(&[("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "file:///work/t.jsonl")]);
-        assert_eq!(signal.file, Some(std::path::PathBuf::from("/work/t.jsonl")));
+        assert_eq!(
+            target(&[("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "file:///work/t.jsonl")]),
+            Some(ExportTarget::File("/work/t.jsonl".into()))
+        );
     }
 
     #[test]
@@ -102,9 +99,7 @@ mod tests {
                 "http://localhost:4318/v1/traces",
             ),
         ];
-        let chosen = config(&vars);
-        assert!(chosen.otlp);
-        assert_eq!(chosen.file, None);
+        assert_eq!(target(&vars), Some(ExportTarget::Otlp));
     }
 
     #[test]
@@ -116,11 +111,19 @@ mod tests {
             "file:///",
         ] {
             assert_eq!(
-                config(&[("OTEL_EXPORTER_OTLP_ENDPOINT", value)]),
-                ExportConfig::default(),
+                target(&[("OTEL_EXPORTER_OTLP_ENDPOINT", value)]),
+                None,
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn a_non_ascii_endpoint_is_not_a_file_url_and_does_not_panic() {
+        assert_eq!(
+            target(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "観測.example:4318")]),
+            Some(ExportTarget::Otlp)
+        );
     }
 
     #[test]
@@ -129,6 +132,6 @@ mod tests {
             ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318"),
             ("OTEL_SDK_DISABLED", "TRUE"),
         ];
-        assert!(!config(&vars).otlp);
+        assert_eq!(target(&vars), None);
     }
 }

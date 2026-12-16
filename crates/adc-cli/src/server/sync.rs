@@ -10,7 +10,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tracing::Instrument;
 
 use super::schema::{self, SyncInput};
 use super::{backend, bad_request, internal_error, sync_lock};
@@ -20,7 +19,7 @@ use crate::pipeline;
 use crate::telemetry;
 
 pub async fn sync_handler(body: Bytes) -> Response {
-    handle(body).instrument(telemetry::task_span("sync", "ingress-server")).await
+    telemetry::run_request("sync", "PUT", "/sync", handle(body)).await
 }
 
 async fn handle(body: Bytes) -> Response {
@@ -102,7 +101,7 @@ async fn run(
     };
 
     let events_for_output = is_apisix_standalone.then(|| events.clone());
-    let results = gateway.sync(events, sync_opts).await?;
+    let results = adc_backend_core::in_phase("sync", gateway.sync(events, sync_opts)).await?;
     match events_for_output {
         Some(events) => Ok(output_for_apisix_standalone(gateway.as_ref(), &local, &events, &results).await),
         None => Ok((StatusCode::ACCEPTED, output(&results))),
