@@ -6,6 +6,7 @@ mod logging;
 mod pipeline;
 mod progress;
 mod server;
+mod telemetry;
 
 use std::collections::{HashMap, HashSet};
 
