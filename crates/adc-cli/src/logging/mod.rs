@@ -17,8 +17,6 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::fmt::MakeWriter;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::progress;
 use crate::telemetry::{BoxedLayer, console_visible};
@@ -48,12 +46,6 @@ impl<'a> MakeWriter<'a> for RoutingWriter {
             None => Box::new(self.fallback.clone()),
         }
     }
-}
-
-pub fn init(verbose: u8) {
-    tracing_subscriber::registry()
-        .with(console_layers(verbose))
-        .init();
 }
 
 pub(crate) fn console_layers(verbose: u8) -> Vec<BoxedLayer> {
@@ -158,6 +150,8 @@ fn draws_spinner(span_name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use tracing_subscriber::layer::SubscriberExt;
+
     use super::*;
 
     #[test]

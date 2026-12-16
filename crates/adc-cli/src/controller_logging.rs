@@ -3,16 +3,14 @@
 //! the one-shot commands.
 
 use adc_controller::LogFormat;
-use tracing::Subscriber;
 use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::fmt::MakeWriter;
-use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, Layer};
 
 use crate::telemetry::{BoxedLayer, console_visible};
 
 /// `spec` is the value of `RUST_LOG`. An unset or invalid value means `info`.
-fn filter(spec: Option<&str>) -> EnvFilter {
+pub(crate) fn filter(spec: Option<&str>) -> EnvFilter {
     spec.and_then(|spec| EnvFilter::try_new(spec).ok())
         .unwrap_or_else(|| EnvFilter::new("info"))
 }
@@ -31,22 +29,18 @@ where
     }
 }
 
+#[cfg(test)]
 fn subscriber<W>(
     format: LogFormat,
     writer: W,
     filter: EnvFilter,
-) -> Box<dyn Subscriber + Send + Sync>
+) -> Box<dyn tracing::Subscriber + Send + Sync>
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    Box::new(tracing_subscriber::registry().with(console_layer(format, writer, filter)))
-}
+    use tracing_subscriber::layer::SubscriberExt;
 
-pub fn init(format: LogFormat) {
-    let spec = std::env::var("RUST_LOG").ok();
-    let subscriber = subscriber(format, std::io::stderr, filter(spec.as_deref()));
-    // A second global subscriber would be a bug in `main`, not a reason to fail the controller.
-    let _ = tracing::subscriber::set_global_default(subscriber);
+    Box::new(tracing_subscriber::registry().with(console_layer(format, writer, filter)))
 }
 
 #[cfg(test)]

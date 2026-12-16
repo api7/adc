@@ -8,18 +8,9 @@ use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::fmt::MakeWriter;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 
 use crate::telemetry::{BoxedLayer, console_visible};
-
-pub fn init() {
-    let level = std::env::var("ADC_INGRESS_LOG_LEVEL").unwrap_or_else(|_| "info".to_string());
-    tracing_subscriber::registry()
-        .with(console_layer(&level, std::io::stdout))
-        .init();
-}
 
 /// `spec` is an `EnvFilter` directive string; an invalid one means `info`.
 pub(crate) fn console_layer<W>(spec: &str, writer: W) -> BoxedLayer
@@ -85,8 +76,10 @@ pub fn redact_request_body(body: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use serde_json::json;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    use super::*;
 
     fn capture_script(with_root: bool) -> String {
         use crate::telemetry::testing::{Buffer, script};

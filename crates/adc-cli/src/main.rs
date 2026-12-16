@@ -44,15 +44,16 @@ async fn main() {
     // which logging setup to use before dispatching below.
     let is_controller = matches!(&cli.command, Command::Controller(command) if command.run_args().is_some());
     let is_daemon = matches!(cli.command, Command::IngressServer(_)) || is_controller;
-    match &cli.command {
-        Command::IngressServer(_) => server::logging::init(),
+    let mode = match &cli.command {
+        Command::IngressServer(_) => telemetry::Mode::IngressServer,
         Command::Controller(command) if command.run_args().is_some() => {
-            controller_logging::init(command.run.log_format)
+            telemetry::Mode::Controller { format: command.run.log_format }
         }
-        _ => {
-            logging::init(cli.verbose);
-            progress::set_verbose(cli.verbose);
-        }
+        _ => telemetry::Mode::Cli { verbose: cli.verbose },
+    };
+    let telemetry_guard = telemetry::init(mode);
+    if matches!(mode, telemetry::Mode::Cli { .. }) {
+        progress::set_verbose(cli.verbose);
     }
 
     let result = match cli.command {
@@ -69,6 +70,9 @@ async fn main() {
             .await
             .map_err(|error| CliError::msg(error.to_string())),
     };
+
+    // The error paths below call `process::exit`, which skips destructors.
+    telemetry_guard.shutdown();
 
     match result {
         // The daemons log their own shutdown, skip the one-shot-command
