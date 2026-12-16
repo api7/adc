@@ -954,6 +954,7 @@ mod tests {
 
     fn capture_roots() -> (RootSpans, tracing::subscriber::DefaultGuard) {
         use tracing_subscriber::layer::SubscriberExt;
+        crate::testing::ensure_global_subscriber();
         let roots = RootSpans::default();
         let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(roots.clone()));
         (roots, guard)

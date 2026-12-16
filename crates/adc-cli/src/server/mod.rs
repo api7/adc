@@ -405,13 +405,21 @@ mod tests {
         let roots: Vec<_> = spans.iter().filter(|span| span.name == "PUT /sync").collect();
         assert_eq!(roots.len(), 2, "{spans:?}");
         assert_ne!(roots[0].span_context.trace_id(), roots[1].span_context.trace_id());
-        assert!(spans.iter().any(|span| span.name == "GET"), "the requests reach the backend client: {:?}", spans.iter().map(|span| span.name.to_string()).collect::<Vec<_>>());
-        let request = spans.iter().find(|span| span.name == "GET").unwrap();
-        assert_eq!(request.span_kind, opentelemetry::trace::SpanKind::Client);
-        assert!(matches!(request.status, opentelemetry::trace::Status::Error { .. }), "{:?}", request.status);
-        let keys: Vec<_> = request.attributes.iter().map(|attribute| attribute.key.as_str()).collect();
-        for expected in ["http.request.method", "url.full", "server.address", "server.port", "error.type"] {
-            assert!(keys.contains(&expected), "{expected} is missing from {keys:?}");
+        for root in &roots {
+            let trace = root.span_context.trace_id();
+            let requests: Vec<_> = spans
+                .iter()
+                .filter(|span| span.name == "GET" && span.span_context.trace_id() == trace)
+                .collect();
+            assert!(!requests.is_empty(), "every trace reaches the backend client: {spans:?}");
+            for request in requests {
+                assert_eq!(request.span_kind, opentelemetry::trace::SpanKind::Client);
+                assert!(matches!(request.status, opentelemetry::trace::Status::Error { .. }), "{:?}", request.status);
+                let keys: Vec<_> = request.attributes.iter().map(|attribute| attribute.key.as_str()).collect();
+                for expected in ["http.request.method", "url.full", "server.address", "server.port", "error.type"] {
+                    assert!(keys.contains(&expected), "{expected} is missing from {keys:?}");
+                }
+            }
         }
         for span in spans.iter().filter(|span| span.name != "PUT /sync") {
             let parent = spans.iter().find(|other| other.span_context.span_id() == span.parent_span_id);
