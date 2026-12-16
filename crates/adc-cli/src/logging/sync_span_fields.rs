@@ -96,8 +96,7 @@ mod tests {
             );
             record(&span);
         });
-        let fields = std::mem::take(&mut *probe.0.lock().unwrap());
-        fields
+        std::mem::take(&mut *probe.0.lock().unwrap())
     }
 
     #[test]

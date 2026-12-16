@@ -21,7 +21,7 @@ where
     tracing_subscriber::fmt::layer()
         .json()
         .with_writer(writer)
-        .with_filter(env_filter.and(filter_fn(|metadata| console_visible(metadata))))
+        .with_filter(env_filter.and(filter_fn(console_visible)))
         .boxed()
 }
 

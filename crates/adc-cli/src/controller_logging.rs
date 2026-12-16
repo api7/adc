@@ -19,7 +19,7 @@ pub(crate) fn console_layer<W>(format: LogFormat, writer: W, filter: EnvFilter) 
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    let filter = filter.and(filter_fn(|metadata| console_visible(metadata)));
+    let filter = filter.and(filter_fn(console_visible));
     let layer = tracing_subscriber::fmt::layer()
         .with_writer(writer)
         .with_ansi(false);

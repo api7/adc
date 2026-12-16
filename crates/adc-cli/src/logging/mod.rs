@@ -126,7 +126,7 @@ where
         .with_target(false)
         .without_time()
         .with_ansi(interactive)
-        .with_filter(env_filter.and(filter_fn(|metadata| console_visible(metadata))));
+        .with_filter(env_filter.and(filter_fn(console_visible)));
 
     vec![
         text_layer.boxed(),
