@@ -101,7 +101,7 @@ async fn run(
     };
 
     let events_for_output = is_apisix_standalone.then(|| events.clone());
-    let results = adc_backend_core::in_phase("sync", gateway.sync(events, sync_opts)).await?;
+    let results = adc_backend_core::in_sync_phase(gateway.sync(events, sync_opts)).await?;
     match events_for_output {
         Some(events) => Ok(output_for_apisix_standalone(gateway.as_ref(), &local, &events, &results).await),
         None => Ok((StatusCode::ACCEPTED, output(&results))),

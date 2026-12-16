@@ -97,7 +97,7 @@ pub async fn run_pass(
 
         tracing::info!(round, events = filtered.len(), "pushing events to the gateway");
         let opts = BackendSyncOptions { concurrent: None, exit_on_failure: Some(false) };
-        let results = match adc_backend_core::in_phase("sync", backend.sync(filtered, opts)).await {
+        let results = match adc_backend_core::in_sync_phase(backend.sync(filtered, opts)).await {
             Ok(results) => results,
             Err(error) => return Ok(Outcome::Rejected { message: error.to_string(), quarantine }),
         };

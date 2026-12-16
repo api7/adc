@@ -252,7 +252,7 @@ async fn cmd_sync(args: SyncArgs) -> Result<(), CliError> {
     } else if progress::verbose() == 1 {
         logging::sync_report::start(total as u64);
     }
-    let sync_result = adc_backend_core::in_phase("sync", backend.sync(events, opts)).await;
+    let sync_result = adc_backend_core::in_sync_phase(backend.sync(events, opts)).await;
     logging::sync_slots::finish();
     logging::sync_report::finish();
     let results = sync_result.map_err(|err| {
