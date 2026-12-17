@@ -12,6 +12,10 @@ API Declarative CLI (ADC) manages Apache APISIX and API7 Enterprise configuratio
 - [Share a backend across teams](./guides/label-selector.md) by selecting the resources each team manages and checking for ID conflicts.
 - [Deploy through CI/CD](./guides/ci-cd.md) with protected credentials, approval, drift detection, and rollback.
 
+## Debug and Observe
+
+- [Debug with OpenTelemetry traces](./guides/tracing.md) by sending what ADC does to Jaeger or a file, reading a trace, and keeping debug traces from leaking secrets.
+
 ## Reference
 
 - [CLI commands and options](./reference/cli.md)
