@@ -29,6 +29,7 @@ log = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+tracing-subscriber = { workspace = true }
 adc-backend-apisix-standalone = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "process"] }
 proptest = { workspace = true }
