@@ -4,22 +4,24 @@ ADC can export what it does as OpenTelemetry traces. A trace shows the steps one
 
 Export is off unless you set an endpoint. Turning it on never changes what the console prints or the exit code.
 
-> **Debug traces contain secrets.** With `--verbose 2`, or a debug `RUST_LOG`, the traces carry every gateway request and response body and the whole configuration of each synced resource, including plugin configuration and credentials. ADC does not redact or filter this data, so keeping it from leaking is your responsibility. See [Protect secrets](#protect-secrets) before you turn debug export on.
+> **Debug traces contain secrets.** With `--verbose 2`, a debug `RUST_LOG` or `ADC_INGRESS_LOG_LEVEL=debug`, the traces carry every gateway request and response body and the whole configuration of each synced resource, including plugin configuration and credentials. ADC does not redact or filter this data, so keeping it from leaking is your responsibility. See [Protect secrets](#protect-secrets) before you turn debug export on.
 
 ## Look at a Trace in Jaeger
 
-Start Jaeger, which accepts OTLP over HTTP on port 4318 and shows traces on port 16686:
+Start Jaeger, which accepts OTLP over HTTP on port 4318 and shows traces on port 16686. The ports are bound to the loopback address, because Docker publishes a port on every network interface otherwise, and anyone who can reach the page can read the traces:
 
 ```bash
-docker run --rm --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/jaeger:latest
+docker run --rm --name jaeger -p 127.0.0.1:16686:16686 -p 127.0.0.1:4318:4318 jaegertracing/jaeger:latest
 ```
 
-After [configuring the backend](./workflow.md#configure-the-backend), run any command with the endpoint set:
+After [configuring the backend](./workflow.md#configure-the-backend), run a command with the endpoint set. `adc diff` only reads the gateway, so it is safe to try on any backend:
 
 ```bash
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-adc sync -f adc.yaml --verbose 2
+adc diff -f adc.yaml --verbose 2
 ```
+
+`adc sync` makes the same trace with the changes it pushes as well. It deletes the resources on the backend that the files do not describe, so run it against an isolated test environment, or only after you have reviewed the output of `adc diff`.
 
 Open `http://localhost:16686`, choose the service `adc` and select **Find Traces**. Each command is one trace. The command exports its spans when it finishes, and waits at most five seconds for the collector to accept them.
 
@@ -85,10 +87,10 @@ The gateway requests are only recorded at debug level. If a trace has the steps 
 You do not need a collector to look at a trace. A `file://` endpoint with an absolute path appends the spans to that file as OTLP JSON, one batch per line:
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=file://$PWD/trace.jsonl adc sync -f adc.yaml --verbose 2
+OTEL_EXPORTER_OTLP_ENDPOINT=file://$PWD/trace.jsonl adc diff -f adc.yaml --verbose 2
 ```
 
-The `file://` form is an ADC extension, so set it on the `adc` command only, not for the whole shell. A relative path or a host name in the URL turns export off. ADC creates the file readable by its owner only, and appends to an existing file as it is, without changing its permissions.
+The `file://` form is an ADC extension, so set it on the `adc` command only, not for the whole shell. A relative path or a host name in the URL turns export off. On Linux and macOS, ADC creates the file readable by its owner only. It does not set permissions on Windows, so a new file there gets the access rules of its folder: create it in a folder that only you can read and check its permissions. ADC appends to an existing file as it is, on every system, without changing its permissions.
 
 You can view the file in the Jaeger UI without a collector. On the Search page, open the **Upload** tab and choose the file, and Jaeger lists the traces in it. Open one to see the same timeline as a trace sent to Jaeger. A file that several runs appended to shows one trace per run. The upload only lives in your browser, so a reload drops it and you upload the file again. This was checked with Jaeger 2.23.0, and other versions may differ.
 
@@ -134,7 +136,7 @@ You are responsible for keeping this data from leaking. Before you turn debug ex
 - Do not leave debug export on in a shared or production setup, and do not set it in a CI job whose traces other people can read.
 - Treat a trace file like the configuration it was made from. Delete it when you are done.
 
-At the default `--verbose 1` the trace has no bodies and no event values, so it carries resource names and timings but no configuration.
+At the default `--verbose 1`, with no debug `RUST_LOG` or `ADC_INGRESS_LOG_LEVEL=debug` set, the trace has no bodies and no event values, so it carries resource names and timings but no configuration. A debug `RUST_LOG` overrides `--verbose 1`, so check the environment of the process before you rely on this.
 
 ## Troubleshoot Missing Traces
 
