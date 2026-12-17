@@ -7,7 +7,7 @@
 
 use adc_backend_core::{
     HttpClient, Method, RequestBuilder, ResourceFilter, concurrent_map_until_err,
-    encode_path_segment,
+    encode_path_segment, fetch_span, in_fetch,
 };
 use adc_sdk::BackendError;
 use adc_sdk::ResourceType;
@@ -77,7 +77,8 @@ impl Fetcher {
         }
         let services: Vec<typing::Service> = self.list("/apisix/admin/services").await?;
         concurrent_map_until_err(services, Some(self.concurrency), |service| {
-            self.with_upstreams_and_routes(service)
+            let label = service.name.clone().or_else(|| service.id.clone()).unwrap_or_default();
+            in_fetch(format!("Fetch service \"{label}\""), self.with_upstreams_and_routes(service))
         })
         .await
     }
@@ -133,7 +134,11 @@ impl Fetcher {
             return Ok(Vec::new());
         }
         let consumers: Vec<typing::Consumer> = self.list("/apisix/admin/consumers").await?;
-        concurrent_map_until_err(consumers, Some(self.concurrency), |consumer| self.with_credentials(consumer)).await
+        concurrent_map_until_err(consumers, Some(self.concurrency), |consumer| {
+            let title = format!("Fetch credentials of consumer \"{}\"", consumer.username);
+            in_fetch(title, self.with_credentials(consumer))
+        })
+        .await
     }
 
     async fn with_credentials(
@@ -199,12 +204,15 @@ impl Fetcher {
     /// converted and reattached as ADC's `ServiceRoutes`.
     pub async fn dump(&self) -> Result<Configuration, BackendError> {
         let (services, consumers, ssls, global_rules, plugin_metadata) = tokio::try_join!(
-            self.list_services(),
-            self.list_consumers(),
-            self.list_ssls(),
-            self.list_global_rules(),
-            self.list_plugin_metadata(),
+            in_fetch("Fetch services", self.list_services()),
+            in_fetch("Fetch consumers", self.list_consumers()),
+            in_fetch("Fetch ssls", self.list_ssls()),
+            in_fetch("Fetch global_rules", self.list_global_rules()),
+            in_fetch("Fetch plugin_metadata", self.list_plugin_metadata()),
         )?;
+
+        // The rest runs in memory only, no request is made.
+        let _resolve = fetch_span("Resolve references").entered();
 
         let services = services
             .into_iter()
@@ -283,6 +291,57 @@ mod tests {
             tls: TlsConfig::default(),
         })
         .unwrap()
+    }
+
+
+    /// Collects the `otel.name` of every span created while it is installed.
+    #[derive(Clone, Default)]
+    struct SpanTitles(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SpanTitles {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _id: &tracing::span::Id,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Title(Option<String>);
+            impl tracing::field::Visit for Title {
+                fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                    if field.name() == "otel.name" {
+                        self.0 = Some(format!("{value:?}"));
+                    }
+                }
+            }
+            let mut title = Title(None);
+            attrs.record(&mut title);
+            if let Some(title) = title.0 {
+                self.0.lock().unwrap().push(title);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dump_opens_one_fetch_group_per_resource_type_and_one_for_assembly() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let exclude = HashSet::from([ResourceType::Service, ResourceType::Consumer, ResourceType::Ssl, ResourceType::GlobalRule, ResourceType::PluginMetadata]);
+        let filter = ResourceFilter { include: HashSet::new(), exclude, label_selector: HashMap::new() };
+        let fetcher = Fetcher::new(unreachable_client(), Version::new(999, 999, 999), Some("test".to_string()), filter, 10);
+        let titles = SpanTitles::default();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(titles.clone()));
+
+        fetcher.dump().await.unwrap();
+
+        let mut titles = titles.0.lock().unwrap().clone();
+        titles.sort();
+        assert_eq!(titles, [
+            "Fetch consumers",
+            "Fetch global_rules",
+            "Fetch plugin_metadata",
+            "Fetch services",
+            "Fetch ssls",
+            "Resolve references",
+        ]);
     }
 
     #[tokio::test]
