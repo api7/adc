@@ -48,13 +48,11 @@ lru = "0.19"
 url = { workspace = true }
 http-body-util = "0.1"
 
-[target.'cfg(unix)'.dependencies]
-libc = { workspace = true }
-
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = "0.1"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+libc = { workspace = true }
 semver = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
