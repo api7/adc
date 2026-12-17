@@ -48,7 +48,17 @@ Other options, such as label selectors, resource type filters, input files, and 
 
 ### Exporting Traces
 
-ADC can export what it does as OpenTelemetry traces, which helps when a sync is slow or fails in CI. Export is off unless you set an OTLP endpoint, for example `OTEL_EXPORTER_OTLP_ENDPOINT`. A command exports nothing at `--verbose 0`, whatever the endpoint and `RUST_LOG` say, so use `--verbose 1` or higher. Each command becomes one trace, with its load, dump, diff and sync steps and every synced resource as spans under it. Gateway requests are spans too, but only when debug is enabled, with `--verbose 2` or a debug `RUST_LOG`. `--verbose` and `RUST_LOG` decide how much detail is exported. With `--verbose 2`, or a debug `RUST_LOG` at any verbosity above 0, the traces include request and response bodies and the whole configuration of each synced resource without redaction, which can include plugin configuration and credentials, ADC does not redact or filter this data, so the user is responsible for keeping it from leaking: send such traces only to a collector you trust, or keep debug off. A failed command or a command interrupted with Ctrl-C leaves a trace marked as an error. See [Debug with OpenTelemetry traces](../guides/tracing.md) for a walkthrough, and [Trace export](../../crates/adc-cli/src/telemetry/README.md#turning-export-on) for the variables, [what one trace is](../../crates/adc-cli/src/telemetry/README.md#what-one-trace-is) and [the filtering rules](../../crates/adc-cli/src/telemetry/README.md#filtering).
+ADC can export what it does as OpenTelemetry traces, which helps when a sync is slow or fails in CI. Each command becomes one trace, with its load, dump, diff and sync steps and every synced resource as spans under it. A failed command, or one interrupted with Ctrl-C, leaves a trace marked as an error.
+
+Export is off unless you set an OTLP endpoint, for example `OTEL_EXPORTER_OTLP_ENDPOINT`. `--verbose` and `RUST_LOG` then decide how much detail is exported:
+
+- `--verbose 0` exports nothing, whatever the endpoint and `RUST_LOG` say.
+- `--verbose 1`, the default, exports the steps and the synced resources.
+- `--verbose 2`, or a debug `RUST_LOG` at any verbosity above 0, also exports the gateway requests, with their headers and bodies.
+
+**Debug traces contain secrets.** At the debug level the traces include request and response bodies and the whole configuration of each synced resource, without redaction. That can include plugin configuration and credentials. ADC does not redact or filter this data, so the user is responsible for keeping it from leaking. Send such traces only to a collector you trust, or keep debug off.
+
+For a walkthrough, see [Debug with OpenTelemetry traces](../guides/tracing.md). For the variables, the contents of a trace and the filtering rules, see [Trace export](../../crates/adc-cli/src/telemetry/README.md#turning-export-on), [what one trace is](../../crates/adc-cli/src/telemetry/README.md#what-one-trace-is) and [the filtering rules](../../crates/adc-cli/src/telemetry/README.md#filtering).
 
 ## Common Backend Options
 
