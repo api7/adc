@@ -184,7 +184,7 @@ async fn cmd_diff(args: DiffArgs) -> Result<(), CliError> {
     let (include, exclude) = pipeline::resource_type_sets(&args.backend);
     let label_selector = pipeline::label_selector_map(&args.backend)?;
 
-    let local = progress::stage(
+    let (local, remote) = progress::stage_pair(
         "Loading local configuration...",
         pipeline::load_local(
             &args.files,
@@ -194,9 +194,6 @@ async fn cmd_diff(args: DiffArgs) -> Result<(), CliError> {
             args.backend.managed_by_label,
             args.lint,
         ),
-    )
-    .await?;
-    let remote = progress::stage(
         "Fetching remote configuration...",
         pipeline::load_remote(backend.as_ref(), &include, &exclude, &label_selector),
     )
@@ -218,7 +215,7 @@ async fn cmd_sync(args: SyncArgs) -> Result<(), CliError> {
     let (include, exclude) = pipeline::resource_type_sets(&args.backend);
     let label_selector = pipeline::label_selector_map(&args.backend)?;
 
-    let local = progress::stage(
+    let (local, remote) = progress::stage_pair(
         "Loading local configuration...",
         pipeline::load_local(
             &args.files,
@@ -228,9 +225,6 @@ async fn cmd_sync(args: SyncArgs) -> Result<(), CliError> {
             args.backend.managed_by_label,
             args.lint,
         ),
-    )
-    .await?;
-    let remote = progress::stage(
         "Fetching remote configuration...",
         pipeline::load_remote(backend.as_ref(), &include, &exclude, &label_selector),
     )
