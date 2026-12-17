@@ -246,7 +246,10 @@ fn build_rustls_config(
     let certs = load_certs(cert_path)?;
     let key = load_key(key_path)?;
 
-    let builder = rustls::ServerConfig::builder();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ServerConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| CliError::msg(format!("unsupported TLS protocol versions: {e}")))?;
     let builder = match ca_path {
         Some(ca_path) => {
             let mut roots = rustls::RootCertStore::empty();
@@ -255,7 +258,7 @@ fn build_rustls_config(
                     .add(cert)
                     .map_err(|e| CliError::msg(format!("invalid CA certificate: {e}")))?;
             }
-            let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
+            let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
                 .build()
                 .map_err(|e| CliError::msg(format!("invalid CA certificate: {e}")))?;
             builder.with_client_cert_verifier(verifier)

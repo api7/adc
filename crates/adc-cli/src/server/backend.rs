@@ -91,7 +91,10 @@ mod tests {
 
         let cert = super::super::load_certs(&tls_asset("server.cer")).unwrap();
         let key = super::super::load_key(&tls_asset("server.key")).unwrap();
-        let config = rustls::ServerConfig::builder()
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(cert, key)
             .unwrap();
