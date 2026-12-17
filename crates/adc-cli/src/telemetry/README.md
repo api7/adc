@@ -17,7 +17,7 @@ This module is also the only place that assembles the global subscriber: `teleme
 
 The `file://` scheme is an `adc` extension, not part of the OpenTelemetry specification. `config.rs` looks at the endpoint before the SDK does, so the SDK's HTTP exporter is never built for a file endpoint, and no `/v1/traces` is appended to the path. Only an absolute path is accepted: a host part (`file://host/x`), a relative path and the bare root turn export off. One endpoint means one destination, so a file and a collector cannot be used at once. Other OpenTelemetry programs that inherit the same variable will not understand a `file://` URL, so set it on the `adc` command only.
 
-The file is created with mode `0600` because debug level spans carry request bodies, and an existing file that group or others can access is restricted to `0600` before the first write. An exporter that cannot be built, for example an unwritable path, is skipped without any output, because nothing the exporter does may change what the console prints or the exit code. The resource carries `adc.mode` (`cli`, `ingress-server` or `controller`) and `service.version`.
+The file is created with mode `0600` because debug level spans carry request bodies, and an existing file that group or others can access is restricted to `0600` before the first write. The path must be a regular file: a device, or a FIFO without a reader, is rejected without blocking. An exporter that cannot be built, for example an unwritable path or such a path, is skipped without any output, because nothing the exporter does may change what the console prints or the exit code. The resource carries `adc.mode` (`cli`, `ingress-server` or `controller`) and `service.version`.
 
 ## What one trace is
 
