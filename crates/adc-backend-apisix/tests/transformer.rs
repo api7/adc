@@ -733,14 +733,12 @@ fn stream_route_name_mode_picks_the_right_tier_by_version() {
 }
 
 #[test]
-fn write_consumer_group_derives_its_id_from_the_name_and_injects_adc_name() {
+fn write_consumer_group_derives_its_id_from_the_name_and_sets_native_name() {
     let group = adc_consumer_group("my-group");
     let wire = transform_consumer_group(group);
     assert_eq!(wire.id, adc_sdk::utils::generate_id("my-group"));
-    assert_eq!(
-        wire.labels.unwrap().get(typing::ADC_NAME_LABEL),
-        Some(&LabelValue::Single("my-group".to_string()))
-    );
+    assert_eq!(wire.name.as_deref(), Some("my-group"));
+    assert!(wire.labels.is_none());
 }
 
 #[test]
@@ -749,6 +747,7 @@ fn write_consumer_group_prefers_an_explicit_id() {
     group.id = Some("engineers".into());
     let wire = transform_consumer_group(group);
     assert_eq!(wire.id, "engineers");
+    assert_eq!(wire.name.as_deref(), Some("engineers"));
 }
 
 #[test]
@@ -770,7 +769,26 @@ fn write_consumer_passes_group_id_through() {
 }
 
 #[test]
-fn read_consumer_group_recovers_name_from_adc_name_label() {
+fn read_consumer_group_prefers_native_name_over_legacy_label() {
+    let mut labels = adc::Labels::new();
+    labels.insert(
+        typing::ADC_NAME_LABEL.to_string(),
+        LabelValue::Single("from-label".into()),
+    );
+    let wire = typing::ConsumerGroup {
+        id: "gid".into(),
+        name: Some("from-native".into()),
+        desc: None,
+        labels: Some(labels),
+        plugins: adc::Plugins::new(),
+    };
+    let group: adc::ConsumerGroup = wire.into();
+    assert_eq!(group.name, "from-native");
+    assert!(group.labels.is_none());
+}
+
+#[test]
+fn read_consumer_group_recovers_name_from_legacy_adc_name_label() {
     let mut labels = adc::Labels::new();
     labels.insert(
         typing::ADC_NAME_LABEL.to_string(),
@@ -778,6 +796,7 @@ fn read_consumer_group_recovers_name_from_adc_name_label() {
     );
     let wire = typing::ConsumerGroup {
         id: adc_sdk::utils::generate_id("my-group"),
+        name: None,
         desc: None,
         labels: Some(labels),
         plugins: adc::Plugins::new(),

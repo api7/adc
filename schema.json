@@ -1344,9 +1344,10 @@
           "pattern": "^[a-zA-Z0-9-_.]+$"
         },
         "name": {
+          "description": "APISIX stores this on the consumer group's native `name` field\n(max 256); keep the ADC schema aligned so dump/sync roundtrips.",
           "type": "string",
           "minLength": 1,
-          "maxLength": 65536
+          "maxLength": 256
         },
         "description": {
           "type": [

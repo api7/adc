@@ -334,14 +334,37 @@ pub fn sort_keys_recursively(value: &mut Value) {
 /// given). Wider in scope than [`fill_labels`]: `id` is meaningful on
 /// `services[].upstreams` and `consumers[].credentials` too, even though
 /// neither gets its own labels.
+///
+/// Consumer-group ids referenced by any `consumers[].group_id` are kept so
+/// membership roundtrips without `--with-id` (an explicit id like
+/// `engineers` is not recoverable from `generate_id(name)`).
 pub fn strip_ids(config: &mut Value) {
     let Value::Object(root) = config else { return };
+    let referenced_group_ids: std::collections::HashSet<String> = root
+        .get("consumers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|consumer| {
+            consumer
+                .get("group_id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
     for key in ["services", "ssls", "consumers", "consumer_groups"] {
         let Some(Value::Array(items)) = root.get_mut(key) else {
             continue;
         };
         for item in items.iter_mut() {
-            remove_id(item);
+            let keep_group_id = key == "consumer_groups"
+                && item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| referenced_group_ids.contains(id));
+            if !keep_group_id {
+                remove_id(item);
+            }
             let nested_keys: &[&str] = match key {
                 "services" => &["routes", "stream_routes", "upstreams"],
                 "consumers" => &["credentials"],
@@ -515,12 +538,13 @@ mod tests {
             "consumers": [{
                 "id": "test_consumer",
                 "username": "test",
+                "group_id": "kept_group",
                 "credentials": [{ "id": "test_credential", "name": "TestCredential" }],
             }],
-            "consumer_groups": [{
-                "id": "test_group",
-                "name": "TestGroup",
-            }],
+            "consumer_groups": [
+                { "id": "kept_group", "name": "KeptGroup" },
+                { "id": "unreferenced_group", "name": "UnreferencedGroup" },
+            ],
             // Never touched: these are maps keyed by plugin/resource name,
             // not arrays of `id`-bearing items.
             "global_rules": { "id-looking-key": { "id": "not-a-resource-id" } },
@@ -540,8 +564,15 @@ mod tests {
                     { "name": "TestService2", "stream_routes": [{ "name": "TestStreamRoute" }] },
                 ],
                 "ssls": [{ "snis": ["test"], "certificates": [] }],
-                "consumers": [{ "username": "test", "credentials": [{ "name": "TestCredential" }] }],
-                "consumer_groups": [{ "name": "TestGroup" }],
+                "consumers": [{
+                    "username": "test",
+                    "group_id": "kept_group",
+                    "credentials": [{ "name": "TestCredential" }],
+                }],
+                "consumer_groups": [
+                    { "id": "kept_group", "name": "KeptGroup" },
+                    { "name": "UnreferencedGroup" },
+                ],
                 "global_rules": { "id-looking-key": { "id": "not-a-resource-id" } },
             })
         );

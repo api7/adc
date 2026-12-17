@@ -542,22 +542,25 @@ fn order_priority(resource_type: ResourceType, event_type: EventType) -> u32 {
         (Upstream, Delete) => 3,
         (ConsumerCredential, Delete) => 4,
         (Consumer, Delete) => 5,
-        (ConsumerGroup, Delete) => 6,
-        (Ssl, Delete) => 7,
+        // Create the group before a consumer update that attaches to it;
+        // update (detach/move) before deleting a group; delete consumers
+        // before deleting their former group.
+        (ConsumerGroup, Create) => 6,
+        (Consumer, Update) => 7,
+        (ConsumerGroup, Delete) => 8,
+        (Ssl, Delete) => 9,
 
-        (Ssl, Create) => 8,
-        (Ssl, Update) => 9,
-        (Route, Update) => 10,
-        (StreamRoute, Update) => 11,
-        (Service, Update) => 12,
-        (Upstream, Update) => 13,
-        (ConsumerGroup, Update) => 15,
-        (Consumer, Update) => 16,
+        (Ssl, Create) => 10,
+        (Ssl, Update) => 11,
+        (Route, Update) => 12,
+        (StreamRoute, Update) => 13,
+        (Service, Update) => 14,
+        (Upstream, Update) => 15,
+        (ConsumerGroup, Update) => 16,
 
         (Service, Create) => 17,
         (Route, Create) => 19,
         (StreamRoute, Create) => 20,
-        (ConsumerGroup, Create) => 21,
         (Consumer, Create) => 22,
 
         (Upstream, Create) => 23,

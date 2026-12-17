@@ -693,37 +693,37 @@ pub fn transform_stream_route(
 /// Builds a consumer group's wire body.
 /// Prefer an explicit `id` when the caller set one (needed for stable
 /// `consumer-restriction` whitelists); otherwise derive `generate_id(name)`.
-/// The ADC `name` is recovered on read from the `ADC_NAME` label.
+/// The ADC `name` is written to APISIX's native `name` field (not a label),
+/// so values may contain whitespace within APISIX's 256-char limit.
 pub fn transform_consumer_group(group: adc::ConsumerGroup) -> typing::ConsumerGroup {
     let id = group
         .id
         .clone()
         .unwrap_or_else(|| adc_sdk::utils::generate_id(&group.name));
 
-    let mut labels = transform_labels_to_apisix(group.labels).unwrap_or_default();
-    labels.insert(
-        typing::ADC_NAME_LABEL.to_string(),
-        LabelValue::Single(group.name),
-    );
-
     typing::ConsumerGroup {
         id,
+        name: Some(group.name),
         desc: group.description,
-        labels: Some(labels),
+        labels: transform_labels_to_apisix(group.labels),
         plugins: group.plugins.unwrap_or_default(),
     }
 }
 
 impl From<typing::ConsumerGroup> for adc::ConsumerGroup {
     fn from(group: typing::ConsumerGroup) -> Self {
-        let name = group
-            .labels
-            .as_ref()
-            .and_then(|labels| labels.get(typing::ADC_NAME_LABEL))
-            .and_then(|value| match value {
+        // Prefer the native wire `name`, then a legacy `__ADC_NAME` label
+        // from earlier ADC builds, then the id.
+        let label_name = group.labels.as_ref().and_then(|labels| {
+            labels.get(typing::ADC_NAME_LABEL).and_then(|value| match value {
                 LabelValue::Single(s) => Some(s.clone()),
                 LabelValue::Multiple(_) => None,
             })
+        });
+        let name = group
+            .name
+            .filter(|s| !s.is_empty())
+            .or(label_name)
             .unwrap_or_else(|| group.id.clone());
 
         let mut labels = group.labels;

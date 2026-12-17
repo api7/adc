@@ -67,7 +67,9 @@ pub struct ConsumerGroup {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256), regex(pattern = r"^[a-zA-Z0-9-_.]+$"))]
     pub id: Option<String>,
-    #[schemars(length(min = 1, max = 65536))]
+    /// APISIX stores this on the consumer group's native `name` field
+    /// (max 256); keep the ADC schema aligned so dump/sync roundtrips.
+    #[schemars(length(min = 1, max = 256))]
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 65536))]

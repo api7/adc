@@ -1,5 +1,8 @@
 //! Consumer-group resource tests. Real network calls against a live APISIX.
-//! See `e2e_apisix.rs`'s module doc for how to bring one up and run this file.
+//! Requires `docker compose up -d` in `e2e/apisix` (see `e2e_apisix.rs`).
+//!
+//! Ignored by default; run with
+//! `cargo test -p adc-backend-apisix --test e2e_resource_consumer_group -- --ignored --test-threads=1`.
 
 use adc_sdk::Backend as _;
 use adc_sdk::{BackendSyncOptions, Event, EventKind, ResourceType};
