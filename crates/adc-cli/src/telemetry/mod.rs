@@ -168,11 +168,12 @@ pub(crate) async fn run_request(
     response
 }
 
-/// Console layers must not show task root or phase spans, the export only events (they would add a span prefix
+/// Console layers must not show task root, phase or fetch group spans, the export only events (they would add a span prefix
 /// to every line) or the exporter's own diagnostics.
 pub(crate) fn console_visible(metadata: &Metadata<'_>) -> bool {
     metadata.name() != adc_sdk::ADC_TASK_SPAN_NAME
         && metadata.name() != adc_backend_core::PHASE_SPAN_NAME
+        && metadata.name() != adc_backend_core::FETCH_SPAN_NAME
         && metadata.target() != adc_backend_core::EXPORT_ONLY_TARGET
         && !metadata.target().starts_with("opentelemetry")
 }
@@ -291,6 +292,20 @@ mod tests {
 
     fn no_env(_: &str) -> Option<String> {
         None
+    }
+
+    #[test]
+    fn console_layers_hide_spans_that_exist_for_export() {
+        testing::ensure_global_default();
+        let task = tracing::info_span!(adc_sdk::ADC_TASK_SPAN_NAME);
+        let phase = tracing::info_span!(adc_backend_core::PHASE_SPAN_NAME);
+        let fetch = adc_backend_core::fetch_span("Fetch services");
+        let request = tracing::info_span!(adc_backend_core::HTTP_REQUEST_SPAN_NAME);
+
+        assert!(!console_visible(task.metadata().unwrap()));
+        assert!(!console_visible(phase.metadata().unwrap()));
+        assert!(!console_visible(fetch.metadata().unwrap()));
+        assert!(console_visible(request.metadata().unwrap()));
     }
 
     #[test]

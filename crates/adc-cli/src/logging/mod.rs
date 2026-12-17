@@ -179,6 +179,7 @@ mod tests {
             adc_sdk::SYNC_EVENT_SPAN_NAME,
             adc_sdk::ADC_TASK_SPAN_NAME,
             adc_backend_core::PHASE_SPAN_NAME,
+            adc_backend_core::FETCH_SPAN_NAME,
             adc_backend_core::HTTP_REQUEST_SPAN_NAME,
         ] {
             assert!(!draws_spinner(name), "{name} should not draw a spinner");

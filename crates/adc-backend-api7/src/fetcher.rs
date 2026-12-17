@@ -7,7 +7,7 @@
 
 use adc_backend_core::{
     HttpClient, Method, RequestBuilder, ResourceFilter, concurrent_map_until_err,
-    encode_path_segment,
+    encode_path_segment, in_fetch, in_fetch_sync,
 };
 use adc_sdk::BackendError;
 use adc_sdk::ResourceType;
@@ -77,7 +77,8 @@ impl Fetcher {
         }
         let services: Vec<typing::Service> = self.list("/apisix/admin/services").await?;
         concurrent_map_until_err(services, Some(self.concurrency), |service| {
-            self.with_upstreams_and_routes(service)
+            let label = service.name.clone().or_else(|| service.id.clone()).unwrap_or_default();
+            in_fetch(format!("Fetch service \"{label}\""), self.with_upstreams_and_routes(service))
         })
         .await
     }
@@ -133,7 +134,11 @@ impl Fetcher {
             return Ok(Vec::new());
         }
         let consumers: Vec<typing::Consumer> = self.list("/apisix/admin/consumers").await?;
-        concurrent_map_until_err(consumers, Some(self.concurrency), |consumer| self.with_credentials(consumer)).await
+        concurrent_map_until_err(consumers, Some(self.concurrency), |consumer| {
+            let title = format!("Fetch credentials of consumer \"{}\"", consumer.username);
+            in_fetch(title, self.with_credentials(consumer))
+        })
+        .await
     }
 
     async fn with_credentials(
@@ -199,54 +204,57 @@ impl Fetcher {
     /// converted and reattached as ADC's `ServiceRoutes`.
     pub async fn dump(&self) -> Result<Configuration, BackendError> {
         let (services, consumers, ssls, global_rules, plugin_metadata) = tokio::try_join!(
-            self.list_services(),
-            self.list_consumers(),
-            self.list_ssls(),
-            self.list_global_rules(),
-            self.list_plugin_metadata(),
+            in_fetch("Fetch services", self.list_services()),
+            in_fetch("Fetch consumers", self.list_consumers()),
+            in_fetch("Fetch ssls", self.list_ssls()),
+            in_fetch("Fetch global_rules", self.list_global_rules()),
+            in_fetch("Fetch plugin_metadata", self.list_plugin_metadata()),
         )?;
 
-        let services = services
-            .into_iter()
-            .map(|mut service| {
-                let routes = service.routes.take();
-                let stream_routes = service.stream_routes.take();
-                let mut service: adc::Service =
-                    service.try_into().map_err(BackendError::Serialization)?;
-                if let Some(routes) = routes {
-                    let routes = routes
-                        .into_iter()
-                        .map(adc::Route::try_from)
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(BackendError::Serialization)?;
-                    service.routes = Some(adc::ServiceRoutes::Http { routes });
-                } else if let Some(stream_routes) = stream_routes {
-                    let stream_routes = stream_routes
-                        .into_iter()
-                        .map(adc::StreamRoute::from)
-                        .collect();
-                    service.routes = Some(adc::ServiceRoutes::Stream { stream_routes });
-                }
-                Ok(service)
+        // The rest runs in memory only, no request is made.
+        in_fetch_sync("Resolve references", || {
+            let services = services
+                .into_iter()
+                .map(|mut service| {
+                    let routes = service.routes.take();
+                    let stream_routes = service.stream_routes.take();
+                    let mut service: adc::Service =
+                        service.try_into().map_err(BackendError::Serialization)?;
+                    if let Some(routes) = routes {
+                        let routes = routes
+                            .into_iter()
+                            .map(adc::Route::try_from)
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(BackendError::Serialization)?;
+                        service.routes = Some(adc::ServiceRoutes::Http { routes });
+                    } else if let Some(stream_routes) = stream_routes {
+                        let stream_routes = stream_routes
+                            .into_iter()
+                            .map(adc::StreamRoute::from)
+                            .collect();
+                        service.routes = Some(adc::ServiceRoutes::Stream { stream_routes });
+                    }
+                    Ok(service)
+                })
+                .collect::<Result<Vec<_>, BackendError>>()?;
+
+            let mut merged_global_rules = adc::Plugins::new();
+            for rule in global_rules {
+                merged_global_rules.extend(rule.plugins);
+            }
+
+            Ok(Configuration {
+                services: (!services.is_empty()).then_some(services),
+                ssls: (!ssls.is_empty()).then(|| ssls.into_iter().map(adc::SSL::from).collect()),
+                consumers: (!consumers.is_empty())
+                    .then(|| consumers.into_iter().map(Into::into).collect()),
+                // Not fetched: this crate has no notion of consumer groups yet,
+                // the same gap noted in `adc_backend_apisix::fetcher`'s own doc
+                // comment.
+                consumer_groups: None,
+                global_rules: (!merged_global_rules.is_empty()).then_some(merged_global_rules),
+                plugin_metadata: (!plugin_metadata.is_empty()).then_some(plugin_metadata),
             })
-            .collect::<Result<Vec<_>, BackendError>>()?;
-
-        let mut merged_global_rules = adc::Plugins::new();
-        for rule in global_rules {
-            merged_global_rules.extend(rule.plugins);
-        }
-
-        Ok(Configuration {
-            services: (!services.is_empty()).then_some(services),
-            ssls: (!ssls.is_empty()).then(|| ssls.into_iter().map(adc::SSL::from).collect()),
-            consumers: (!consumers.is_empty())
-                .then(|| consumers.into_iter().map(Into::into).collect()),
-            // Not fetched: this crate has no notion of consumer groups yet,
-            // the same gap noted in `adc_backend_apisix::fetcher`'s own doc
-            // comment.
-            consumer_groups: None,
-            global_rules: (!merged_global_rules.is_empty()).then_some(merged_global_rules),
-            plugin_metadata: (!plugin_metadata.is_empty()).then_some(plugin_metadata),
         })
     }
 }
@@ -283,6 +291,68 @@ mod tests {
             tls: TlsConfig::default(),
         })
         .unwrap()
+    }
+
+
+    /// A global default subscriber keeps every span callsite enabled. Without
+    /// it a callsite first hit by a parallel test with no subscriber is cached
+    /// as disabled, and the thread local subscriber below would miss its spans.
+    fn ensure_global_default() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+        });
+    }
+
+    /// Collects the `otel.name` of every span created while it is installed.
+    #[derive(Clone, Default)]
+    struct SpanTitles(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SpanTitles {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _id: &tracing::span::Id,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Title(Option<String>);
+            impl tracing::field::Visit for Title {
+                fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                    if field.name() == "otel.name" {
+                        self.0 = Some(format!("{value:?}"));
+                    }
+                }
+            }
+            let mut title = Title(None);
+            attrs.record(&mut title);
+            if let Some(title) = title.0 {
+                self.0.lock().unwrap().push(title);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dump_opens_one_fetch_group_per_resource_type_and_one_for_assembly() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let exclude = HashSet::from([ResourceType::Service, ResourceType::Consumer, ResourceType::Ssl, ResourceType::GlobalRule, ResourceType::PluginMetadata]);
+        let filter = ResourceFilter { include: HashSet::new(), exclude, label_selector: HashMap::new() };
+        let fetcher = Fetcher::new(unreachable_client(), Version::new(999, 999, 999), Some("test".to_string()), filter, 10);
+        ensure_global_default();
+        let titles = SpanTitles::default();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(titles.clone()));
+
+        fetcher.dump().await.unwrap();
+
+        let mut titles = titles.0.lock().unwrap().clone();
+        titles.sort();
+        assert_eq!(titles, [
+            "Fetch consumers",
+            "Fetch global_rules",
+            "Fetch plugin_metadata",
+            "Fetch services",
+            "Fetch ssls",
+            "Resolve references",
+        ]);
     }
 
     #[tokio::test]

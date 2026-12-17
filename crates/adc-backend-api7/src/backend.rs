@@ -1,4 +1,4 @@
-use adc_backend_core::{HttpClient, Method, ResourceFilter};
+use adc_backend_core::{HttpClient, Method, ResourceFilter, in_fetch};
 use adc_sdk::resources::Configuration;
 use adc_sdk::{
     BackendError, BackendMetadata, BackendSyncOptions, BackendSyncResult, BackendValidateResult,
@@ -52,10 +52,12 @@ impl Backend {
     async fn resolved_version(&self) -> Result<Version, BackendError> {
         let version = self
             .version
-            .get_or_try_init(|| async {
-                let request = self.client.request(Method::GET, "/api/version")?;
-                let body: typing::ValueResponse<String> = self.client.send_json(request).await?;
-                Ok::<_, BackendError>(coerce_version(&body.value).unwrap_or_else(|| Version::new(999, 999, 999)))
+            .get_or_try_init(|| {
+                in_fetch("Detect gateway version", async {
+                    let request = self.client.request(Method::GET, "/api/version")?;
+                    let body: typing::ValueResponse<String> = self.client.send_json(request).await?;
+                    Ok::<_, BackendError>(coerce_version(&body.value).unwrap_or_else(|| Version::new(999, 999, 999)))
+                })
             })
             .await?;
         Ok(version.clone())

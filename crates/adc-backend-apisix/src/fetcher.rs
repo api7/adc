@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use adc_backend_core::{HttpClient, Method, RequestBuilder, ResourceFilter, concurrent_map_until_err};
+use adc_backend_core::{
+    HttpClient, Method, RequestBuilder, ResourceFilter, concurrent_map_until_err, in_fetch, in_fetch_sync,
+};
 use adc_sdk::resources::{self as adc, Configuration, LabelValue, Plugins};
 use adc_sdk::{BackendError, ResourceType};
 use indexmap::IndexMap;
@@ -179,7 +181,8 @@ impl Fetcher {
         }
 
         concurrent_map_until_err(consumers, Some(self.concurrency), |consumer| {
-            self.with_credentials(consumer)
+            let title = format!("Fetch credentials of consumer \"{}\"", consumer.username);
+            in_fetch(title, self.with_credentials(consumer))
         })
         .await
     }
@@ -192,13 +195,8 @@ impl Fetcher {
         let builder = self.client.request(Method::GET, &path)?;
         // Purpose isn't obvious from the URL alone in a `--verbose 2` dump
         // of N concurrent credential fetches.
-        let response = self
-            .client
-            .execute_described(
-                builder,
-                &format!("Get credentials of consumer \"{}\"", consumer.username),
-            )
-            .await?;
+        let title = format!("Get credentials of consumer \"{}\"", consumer.username);
+        let response = self.client.execute_described(builder, &title).await?;
         if response.status().as_u16() == 404 {
             return Ok(consumer);
         }
@@ -234,119 +232,122 @@ impl Fetcher {
             plugin_metadata,
             stream_routes,
         ) = tokio::try_join!(
-            self.list_services(),
-            self.list_routes(),
-            self.list_upstreams(),
-            self.list_ssls(),
-            self.list_consumers(),
-            self.list_plugin_configs(),
-            self.list_global_rules(),
-            self.list_plugin_metadata(),
-            self.list_stream_routes(),
+            in_fetch("Fetch services", self.list_services()),
+            in_fetch("Fetch routes", self.list_routes()),
+            in_fetch("Fetch upstreams", self.list_upstreams()),
+            in_fetch("Fetch ssls", self.list_ssls()),
+            in_fetch("Fetch consumers", self.list_consumers()),
+            in_fetch("Fetch plugin_configs", self.list_plugin_configs()),
+            in_fetch("Fetch global_rules", self.list_global_rules()),
+            in_fetch("Fetch plugin_metadata", self.list_plugin_metadata()),
+            in_fetch("Fetch stream_routes", self.list_stream_routes()),
         )?;
 
-        // Step 2: resolve the two APISIX-only cross-references that don't
-        // survive as-is in ADC's model — a route's `plugin_config_id`
-        // becomes its resolved `plugins`, and the flat upstream list splits
-        // into "this service's default upstream" and "this service's named
-        // upstreams".
-        resolve_plugin_config_refs(&mut routes, &plugin_configs);
-        let (default_upstream_by_id, named_upstreams_by_service) = index_upstreams(upstreams)?;
+        // The rest runs in memory only, no request is made.
+        in_fetch_sync("Resolve references", || {
+            // Step 2: resolve the two APISIX-only cross-references that don't
+            // survive as-is in ADC's model — a route's `plugin_config_id`
+            // becomes its resolved `plugins`, and the flat upstream list splits
+            // into "this service's default upstream" and "this service's named
+            // upstreams".
+            resolve_plugin_config_refs(&mut routes, &plugin_configs);
+            let (default_upstream_by_id, named_upstreams_by_service) = index_upstreams(upstreams)?;
 
-        // Step 3: convert each service to ADC's model and attach its
-        // upstream(s) from step 2.
-        let mut services: IndexMap<String, adc::Service> = services
-            .into_iter()
-            .map(|service| {
-                let id = service.id.clone();
-                let mut service: adc::Service =
-                    service.try_into().map_err(BackendError::Serialization)?;
-                if let Some(upstream) = default_upstream_by_id.get(&id) {
-                    let mut upstream = upstream.clone();
-                    upstream.id = None;
-                    upstream.name = None;
-                    service.upstream = Some(upstream);
-                }
-                if let Some(named) = named_upstreams_by_service.get(&id) {
-                    service.upstreams = Some(named.clone());
-                }
-                Ok((id, service))
-            })
-            .collect::<Result<_, BackendError>>()?;
-
-        // Step 4: bucket routes and stream routes by their owning service —
-        // an orphaned one (referencing a service id that wasn't in this
-        // dump, which shouldn't normally happen) is dropped rather than
-        // surfaced as an error.
-        let mut routes_by_service: HashMap<String, Vec<adc::Route>> = HashMap::new();
-        for route in routes {
-            let Some(service_id) = route.service_id.clone() else {
-                continue;
-            };
-            if !services.contains_key(&service_id) {
-                continue;
-            }
-            routes_by_service
-                .entry(service_id)
-                .or_default()
-                .push(route.try_into().map_err(BackendError::Serialization)?);
-        }
-        let mut stream_routes_by_service: HashMap<String, Vec<adc::StreamRoute>> = HashMap::new();
-        for stream_route in stream_routes {
-            let Some(service_id) = stream_route.service_id.clone() else {
-                continue;
-            };
-            if !services.contains_key(&service_id) {
-                continue;
-            }
-            stream_routes_by_service
-                .entry(service_id)
-                .or_default()
-                .push(stream_route.into());
-        }
-
-        // Step 5: attach each service's bucketed routes/stream routes from
-        // step 4. A service is either HTTP or stream, never both — mirrors
-        // `ServiceRoutes`'s own invariant, and matches how APISIX data is
-        // actually shaped (a route and a stream_route never share a
-        // `service_id`).
-        for (id, service) in services.iter_mut() {
-            if let Some(routes) = routes_by_service.remove(id) {
-                service.routes = Some(adc::ServiceRoutes::Http { routes });
-            } else if let Some(stream_routes) = stream_routes_by_service.remove(id) {
-                service.routes = Some(adc::ServiceRoutes::Stream { stream_routes });
-            }
-        }
-
-        // Step 6: assemble the final Configuration — everything not nested
-        // under a service converts independently.
-        let mut configuration = Configuration {
-            services: (!services.is_empty()).then(|| services.into_values().collect()),
-            ssls: (!ssls.is_empty())
-                .then(|| {
-                    ssls.into_iter()
-                        .map(adc::SSL::try_from)
-                        .collect::<Result<Vec<_>, _>>()
+            // Step 3: convert each service to ADC's model and attach its
+            // upstream(s) from step 2.
+            let mut services: IndexMap<String, adc::Service> = services
+                .into_iter()
+                .map(|service| {
+                    let id = service.id.clone();
+                    let mut service: adc::Service =
+                        service.try_into().map_err(BackendError::Serialization)?;
+                    if let Some(upstream) = default_upstream_by_id.get(&id) {
+                        let mut upstream = upstream.clone();
+                        upstream.id = None;
+                        upstream.name = None;
+                        service.upstream = Some(upstream);
+                    }
+                    if let Some(named) = named_upstreams_by_service.get(&id) {
+                        service.upstreams = Some(named.clone());
+                    }
+                    Ok((id, service))
                 })
-                .transpose()
-                .map_err(BackendError::Serialization)?,
-            consumers: (!consumers.is_empty())
-                .then(|| consumers.into_iter().map(Into::into).collect()),
-            consumer_groups: None, // apisix's fetcher doesn't fetch consumer groups at all — see `crate::transformer`'s doc comment.
-            global_rules: (!global_rules.is_empty()).then_some(global_rules),
-            plugin_metadata: (!plugin_metadata.is_empty()).then_some(plugin_metadata),
-        };
+                .collect::<Result<_, BackendError>>()?;
 
-        // Step 7: re-check every resource against the label selector
-        // client-side. The `labels[key]=value` query params attached to
-        // each request above (`Fetcher::list`) are a request to the server
-        // to narrow its response, not a guarantee that it did — nothing
-        // here can tell whether an unrecognized query param was silently
-        // ignored, so the result can't be trusted as filtered until this
-        // runs.
-        self.filter.filter_configuration(&mut configuration);
+            // Step 4: bucket routes and stream routes by their owning service —
+            // an orphaned one (referencing a service id that wasn't in this
+            // dump, which shouldn't normally happen) is dropped rather than
+            // surfaced as an error.
+            let mut routes_by_service: HashMap<String, Vec<adc::Route>> = HashMap::new();
+            for route in routes {
+                let Some(service_id) = route.service_id.clone() else {
+                    continue;
+                };
+                if !services.contains_key(&service_id) {
+                    continue;
+                }
+                routes_by_service
+                    .entry(service_id)
+                    .or_default()
+                    .push(route.try_into().map_err(BackendError::Serialization)?);
+            }
+            let mut stream_routes_by_service: HashMap<String, Vec<adc::StreamRoute>> = HashMap::new();
+            for stream_route in stream_routes {
+                let Some(service_id) = stream_route.service_id.clone() else {
+                    continue;
+                };
+                if !services.contains_key(&service_id) {
+                    continue;
+                }
+                stream_routes_by_service
+                    .entry(service_id)
+                    .or_default()
+                    .push(stream_route.into());
+            }
 
-        Ok(configuration)
+            // Step 5: attach each service's bucketed routes/stream routes from
+            // step 4. A service is either HTTP or stream, never both — mirrors
+            // `ServiceRoutes`'s own invariant, and matches how APISIX data is
+            // actually shaped (a route and a stream_route never share a
+            // `service_id`).
+            for (id, service) in services.iter_mut() {
+                if let Some(routes) = routes_by_service.remove(id) {
+                    service.routes = Some(adc::ServiceRoutes::Http { routes });
+                } else if let Some(stream_routes) = stream_routes_by_service.remove(id) {
+                    service.routes = Some(adc::ServiceRoutes::Stream { stream_routes });
+                }
+            }
+
+            // Step 6: assemble the final Configuration — everything not nested
+            // under a service converts independently.
+            let mut configuration = Configuration {
+                services: (!services.is_empty()).then(|| services.into_values().collect()),
+                ssls: (!ssls.is_empty())
+                    .then(|| {
+                        ssls.into_iter()
+                            .map(adc::SSL::try_from)
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .transpose()
+                    .map_err(BackendError::Serialization)?,
+                consumers: (!consumers.is_empty())
+                    .then(|| consumers.into_iter().map(Into::into).collect()),
+                consumer_groups: None, // apisix's fetcher doesn't fetch consumer groups at all — see `crate::transformer`'s doc comment.
+                global_rules: (!global_rules.is_empty()).then_some(global_rules),
+                plugin_metadata: (!plugin_metadata.is_empty()).then_some(plugin_metadata),
+            };
+
+            // Step 7: re-check every resource against the label selector
+            // client-side. The `labels[key]=value` query params attached to
+            // each request above (`Fetcher::list`) are a request to the server
+            // to narrow its response, not a guarantee that it did — nothing
+            // here can tell whether an unrecognized query param was silently
+            // ignored, so the result can't be trusted as filtered until this
+            // runs.
+            self.filter.filter_configuration(&mut configuration);
+
+            Ok(configuration)
+        })
     }
 }
 
@@ -470,6 +471,72 @@ mod tests {
                 plugin_metadata: None,
             }
         );
+    }
+
+
+    /// A global default subscriber keeps every span callsite enabled. Without
+    /// it a callsite first hit by a parallel test with no subscriber is cached
+    /// as disabled, and the thread local subscriber below would miss its spans.
+    fn ensure_global_default() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+        });
+    }
+
+    /// Collects the `otel.name` of every span created while it is installed.
+    #[derive(Clone, Default)]
+    struct SpanTitles(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SpanTitles {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _id: &tracing::span::Id,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Title(Option<String>);
+            impl tracing::field::Visit for Title {
+                fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                    if field.name() == "otel.name" {
+                        self.0 = Some(format!("{value:?}"));
+                    }
+                }
+            }
+            let mut title = Title(None);
+            attrs.record(&mut title);
+            if let Some(title) = title.0 {
+                self.0.lock().unwrap().push(title);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dump_opens_one_fetch_group_per_resource_type_and_one_for_assembly() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let exclude = HashSet::from([ResourceType::Service, ResourceType::Route, ResourceType::Upstream, ResourceType::Ssl, ResourceType::GlobalRule, ResourceType::PluginMetadata, ResourceType::StreamRoute, ResourceType::Consumer]);
+        let filter = ResourceFilter { include: HashSet::new(), exclude, label_selector: HashMap::new() };
+        let fetcher = Fetcher::new(unreachable_client(), Version::new(999, 999, 999), filter, 10);
+        ensure_global_default();
+        let titles = SpanTitles::default();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(titles.clone()));
+
+        fetcher.dump().await.unwrap();
+
+        let mut titles = titles.0.lock().unwrap().clone();
+        titles.sort();
+        assert_eq!(titles, [
+            "Fetch consumers",
+            "Fetch global_rules",
+            "Fetch plugin_configs",
+            "Fetch plugin_metadata",
+            "Fetch routes",
+            "Fetch services",
+            "Fetch ssls",
+            "Fetch stream_routes",
+            "Fetch upstreams",
+            "Resolve references",
+        ]);
     }
 
     /// A local server that records every path it's asked for and answers

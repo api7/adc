@@ -2,7 +2,7 @@
 //! most recently accepted write (`probe_reachable`), then pulling that
 //! server's full config document (`dump`).
 
-use adc_backend_core::{Method, concurrent_map};
+use adc_backend_core::{Method, concurrent_map, in_fetch};
 use adc_sdk::BackendError;
 use adc_sdk::resources::Configuration;
 use semver::Version;
@@ -37,7 +37,7 @@ impl Fetcher {
     /// reports timestamp `0` (a fresh cluster no server has ever accepted
     /// a write on) — and converts it into ADC's model.
     pub async fn dump(&self) -> Result<(Configuration, ApisixStandalone), BackendError> {
-        let reachable = self.probe_reachable().await?;
+        let reachable = in_fetch("Probe servers", self.probe_reachable()).await?;
         // `reachable` is never empty here — `probe_reachable` already
         // turned that case into the `Err` propagated above. Indices into
         // `self.servers`, not URLs — two entries can share the same
@@ -47,8 +47,11 @@ impl Fetcher {
         let target = pick_latest(reachable.clone()).unwrap_or(reachable[0].0);
         let client = &self.servers[target].client;
 
-        let request = client.request(Method::GET, ENDPOINT_CONFIG)?;
-        let raw_config: ApisixStandalone = client.send_json(request).await?;
+        let raw_config: ApisixStandalone = in_fetch("Fetch configuration", async {
+            let request = client.request(Method::GET, ENDPOINT_CONFIG)?;
+            client.send_json(request).await
+        })
+        .await?;
         let config = transformer::to_adc(&raw_config);
         Ok((config, raw_config))
     }
@@ -198,5 +201,55 @@ mod tests {
     async fn a_single_unreachable_server_fails_the_whole_dump() {
         let fetcher = Fetcher::new(vec![unreachable_server()], Version::new(999, 999, 999));
         assert!(fetcher.dump().await.is_err());
+    }
+
+    /// A global default subscriber keeps every span callsite enabled. Without
+    /// it a callsite first hit by a parallel test with no subscriber is cached
+    /// as disabled, and the thread local subscriber below would miss its spans.
+    fn ensure_global_default() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+        });
+    }
+
+    /// Collects the `otel.name` of every span created while it is installed.
+    #[derive(Clone, Default)]
+    struct SpanTitles(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SpanTitles {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _id: &tracing::span::Id,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Title(Option<String>);
+            impl tracing::field::Visit for Title {
+                fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                    if field.name() == "otel.name" {
+                        self.0 = Some(format!("{value:?}"));
+                    }
+                }
+            }
+            let mut title = Title(None);
+            attrs.record(&mut title);
+            if let Some(title) = title.0 {
+                self.0.lock().unwrap().push(title);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dump_opens_a_fetch_group_for_probing_the_servers() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let fetcher = Fetcher::new(vec![unreachable_server()], Version::new(999, 999, 999));
+        ensure_global_default();
+        let titles = SpanTitles::default();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(titles.clone()));
+
+        assert!(fetcher.dump().await.is_err());
+
+        assert_eq!(*titles.0.lock().unwrap(), ["Probe servers", "HEAD"]);
     }
 }
