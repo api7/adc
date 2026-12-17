@@ -31,7 +31,12 @@ impl FileSpanExporter {
         options.create(true).append(true);
         // Debug level spans carry request bodies, so only the owner may read.
         #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+            // A FIFO without a reader fails to open instead of blocking.
+            options.custom_flags(libc::O_NONBLOCK);
+        }
         let file = options.open(path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() {
@@ -201,6 +206,25 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 
         assert_eq!(std::fs::metadata(dev_null).unwrap().permissions().mode(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_without_reader_is_rejected_without_blocking() {
+        let path = scratch("fifo");
+        let c_path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let target = path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(FileSpanExporter::create(&target).is_err());
+        });
+        let rejected = rx.recv_timeout(std::time::Duration::from_secs(5));
+
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(rejected, Ok(true));
     }
 
     #[test]
