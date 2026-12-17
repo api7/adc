@@ -473,6 +473,72 @@ mod tests {
         );
     }
 
+
+    /// A global default subscriber keeps every span callsite enabled. Without
+    /// it a callsite first hit by a parallel test with no subscriber is cached
+    /// as disabled, and the thread local subscriber below would miss its spans.
+    fn ensure_global_default() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+        });
+    }
+
+    /// Collects the `otel.name` of every span created while it is installed.
+    #[derive(Clone, Default)]
+    struct SpanTitles(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SpanTitles {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _id: &tracing::span::Id,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Title(Option<String>);
+            impl tracing::field::Visit for Title {
+                fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                    if field.name() == "otel.name" {
+                        self.0 = Some(format!("{value:?}"));
+                    }
+                }
+            }
+            let mut title = Title(None);
+            attrs.record(&mut title);
+            if let Some(title) = title.0 {
+                self.0.lock().unwrap().push(title);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dump_opens_one_fetch_group_per_resource_type_and_one_for_assembly() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let exclude = HashSet::from([ResourceType::Service, ResourceType::Route, ResourceType::Upstream, ResourceType::Ssl, ResourceType::GlobalRule, ResourceType::PluginMetadata, ResourceType::StreamRoute, ResourceType::Consumer]);
+        let filter = ResourceFilter { include: HashSet::new(), exclude, label_selector: HashMap::new() };
+        let fetcher = Fetcher::new(unreachable_client(), Version::new(999, 999, 999), filter, 10);
+        ensure_global_default();
+        let titles = SpanTitles::default();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(titles.clone()));
+
+        fetcher.dump().await.unwrap();
+
+        let mut titles = titles.0.lock().unwrap().clone();
+        titles.sort();
+        assert_eq!(titles, [
+            "Fetch consumers",
+            "Fetch global_rules",
+            "Fetch plugin_configs",
+            "Fetch plugin_metadata",
+            "Fetch routes",
+            "Fetch services",
+            "Fetch ssls",
+            "Fetch stream_routes",
+            "Fetch upstreams",
+            "Resolve references",
+        ]);
+    }
+
     /// A local server that records every path it's asked for and answers
     /// generically (an empty `list` satisfies every resource type's
     /// envelope without needing per-type fixtures) — used to prove a

@@ -203,6 +203,16 @@ mod tests {
         assert!(fetcher.dump().await.is_err());
     }
 
+    /// A global default subscriber keeps every span callsite enabled. Without
+    /// it a callsite first hit by a parallel test with no subscriber is cached
+    /// as disabled, and the thread local subscriber below would miss its spans.
+    fn ensure_global_default() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+        });
+    }
+
     /// Collects the `otel.name` of every span created while it is installed.
     #[derive(Clone, Default)]
     struct SpanTitles(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
@@ -234,6 +244,7 @@ mod tests {
     async fn dump_opens_a_fetch_group_for_probing_the_servers() {
         use tracing_subscriber::layer::SubscriberExt;
         let fetcher = Fetcher::new(vec![unreachable_server()], Version::new(999, 999, 999));
+        ensure_global_default();
         let titles = SpanTitles::default();
         let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(titles.clone()));
 
