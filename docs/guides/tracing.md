@@ -29,7 +29,7 @@ Any collector that accepts OTLP over HTTP with protobuf works the same way. ADC 
 
 A trace has a root span for the whole task, one span per step, and the work of each step underneath:
 
-```
+```text
 adc sync                                      the whole command
   adc load                                    read and merge the local files
   adc dump                                    read the gateway configuration
