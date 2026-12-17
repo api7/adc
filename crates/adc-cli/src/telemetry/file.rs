@@ -24,7 +24,8 @@ pub(crate) struct FileSpanExporter {
 
 impl FileSpanExporter {
     /// Appends to `path`. A missing file is created with owner only
-    /// permissions, and an existing one is restricted to the owner too.
+    /// permissions, and an existing regular file is restricted to the owner
+    /// too. Any other kind of file is rejected.
     pub(crate) fn create(path: &Path) -> std::io::Result<Self> {
         let mut options = OpenOptions::new();
         options.create(true).append(true);
@@ -32,11 +33,18 @@ impl FileSpanExporter {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "trace file must be a regular file",
+            ));
+        }
         // `mode` above applies to a new file only.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            if file.metadata()?.permissions().mode() & 0o077 != 0 {
+            if metadata.permissions().mode() & 0o077 != 0 {
                 file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
             }
         }
@@ -179,6 +187,20 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\n");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_device_is_rejected_and_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dev_null = std::path::Path::new("/dev/null");
+        let before = std::fs::metadata(dev_null).unwrap().permissions().mode();
+
+        let error = FileSpanExporter::create(dev_null).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+
+        assert_eq!(std::fs::metadata(dev_null).unwrap().permissions().mode(), before);
     }
 
     #[test]
