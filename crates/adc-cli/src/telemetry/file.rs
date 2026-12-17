@@ -24,35 +24,14 @@ pub(crate) struct FileSpanExporter {
 
 impl FileSpanExporter {
     /// Appends to `path`. A missing file is created with owner only
-    /// permissions, and an existing regular file is restricted to the owner
-    /// too. Any other kind of file is rejected.
+    /// permissions, and an existing file keeps its permissions.
     pub(crate) fn create(path: &Path) -> std::io::Result<Self> {
         let mut options = OpenOptions::new();
         options.create(true).append(true);
         // Debug level spans carry request bodies, so only the owner may read.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-            // A FIFO without a reader fails to open instead of blocking.
-            options.custom_flags(libc::O_NONBLOCK);
-        }
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "trace file must be a regular file",
-            ));
-        }
-        // `mode` above applies to a new file only.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if metadata.permissions().mode() & 0o077 != 0 {
-                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-            }
-        }
         Ok(Self {
             file: Mutex::new(file),
             resource: Resource::builder_empty().build(),
@@ -180,7 +159,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_existing_file_is_made_private_and_keeps_its_content() {
+    fn an_existing_file_keeps_its_mode_and_content() {
         use std::os::unix::fs::PermissionsExt;
         let path = scratch("existing");
         std::fs::write(&path, "kept\n").unwrap();
@@ -189,42 +168,9 @@ mod tests {
         FileSpanExporter::create(&path).unwrap();
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(mode & 0o777, 0o644);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\n");
         std::fs::remove_file(path).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_device_is_rejected_and_keeps_its_mode() {
-        use std::os::unix::fs::PermissionsExt;
-        let dev_null = std::path::Path::new("/dev/null");
-        let before = std::fs::metadata(dev_null).unwrap().permissions().mode();
-
-        let error = FileSpanExporter::create(dev_null).unwrap_err();
-
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
-
-        assert_eq!(std::fs::metadata(dev_null).unwrap().permissions().mode(), before);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_fifo_without_reader_is_rejected_without_blocking() {
-        let path = scratch("fifo");
-        let c_path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        let target = path.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(FileSpanExporter::create(&target).is_err());
-        });
-        let rejected = rx.recv_timeout(std::time::Duration::from_secs(5));
-
-        std::fs::remove_file(path).unwrap();
-        assert_eq!(rejected, Ok(true));
     }
 
     #[test]
