@@ -66,7 +66,7 @@ fn adc(dir: &Path, subcommand: &str, args: &[&str]) -> Output {
 fn adc_with_env(dir: &Path, subcommand: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_adc"));
     for (key, _) in std::env::vars() {
-        if key.starts_with("ADC_") || key.starts_with("OTEL_") {
+        if key.starts_with("ADC_") || key.starts_with("OTEL_") || key == "RUST_LOG" {
             command.env_remove(key);
         }
     }
