@@ -314,6 +314,8 @@ impl From<typing::Consumer> for adc::Consumer {
             username: consumer.username,
             description: consumer.desc,
             labels: transform_labels_from_wire(consumer.labels),
+            // API7 has no consumer-group resource in ADC's sync path.
+            group_id: None,
             plugins: consumer.plugins,
             credentials,
         }

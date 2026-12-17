@@ -65,9 +65,9 @@ Unless we have a built-in table of default values for core resources and plugins
 
 However, we believe this issue can be resolved when APISIX use cases are more standardized.
 
-### Consumer Group not supported yet
+### Consumer groups use flat `group_id` membership
 
-This resource is not supported at this time, they will be excluded by the dump and sync processes. It may be provided when we do have a need for it.
+Declare groups under top-level `consumer_groups` and assign membership with `consumers[].group_id` (the APISIX consumer group id). Nested consumers under a consumer group are not supported. Prefer an explicit `id` on the group when you need a stable value for plugins such as `consumer-restriction` (`type: consumer_group_id`).
 
 ### Consumer credentials are deleted together with their consumer
 

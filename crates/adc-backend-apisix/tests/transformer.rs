@@ -114,7 +114,6 @@ fn adc_consumer_group(name: &str) -> adc::ConsumerGroup {
         description: None,
         labels: None,
         plugins: None,
-        consumers: None,
     }
 }
 
@@ -736,26 +735,70 @@ fn stream_route_name_mode_picks_the_right_tier_by_version() {
 #[test]
 fn write_consumer_group_derives_its_id_from_the_name_and_injects_adc_name() {
     let group = adc_consumer_group("my-group");
-    let (wire, _consumers) = transform_consumer_group(group);
+    let wire = transform_consumer_group(group);
     assert_eq!(wire.id, adc_sdk::utils::generate_id("my-group"));
     assert_eq!(
-        wire.labels.unwrap().get("ADC_NAME"),
+        wire.labels.unwrap().get(typing::ADC_NAME_LABEL),
         Some(&LabelValue::Single("my-group".to_string()))
     );
 }
 
 #[test]
-fn write_consumer_group_stamps_its_id_onto_member_consumers() {
-    let mut group = adc_consumer_group("my-group");
-    group.consumers = Some(vec![adc::Consumer {
+fn write_consumer_group_prefers_an_explicit_id() {
+    let mut group = adc_consumer_group("engineers");
+    group.id = Some("engineers".into());
+    let wire = transform_consumer_group(group);
+    assert_eq!(wire.id, "engineers");
+}
+
+#[test]
+fn write_consumer_passes_group_id_through() {
+    let mut consumer = adc::Consumer {
         username: "alice".into(),
         description: None,
         labels: None,
+        group_id: Some("engineers".into()),
         plugins: None,
         credentials: None,
-    }]);
+    };
+    let wire: typing::Consumer = consumer.clone().into();
+    assert_eq!(wire.group_id.as_deref(), Some("engineers"));
 
-    let (wire_group, consumers) = transform_consumer_group(group);
-    assert_eq!(consumers.len(), 1);
-    assert_eq!(consumers[0].group_id, Some(wire_group.id));
+    consumer.group_id = None;
+    let wire: typing::Consumer = consumer.into();
+    assert!(wire.group_id.is_none());
+}
+
+#[test]
+fn read_consumer_group_recovers_name_from_adc_name_label() {
+    let mut labels = adc::Labels::new();
+    labels.insert(
+        typing::ADC_NAME_LABEL.to_string(),
+        LabelValue::Single("my-group".into()),
+    );
+    let wire = typing::ConsumerGroup {
+        id: adc_sdk::utils::generate_id("my-group"),
+        desc: None,
+        labels: Some(labels),
+        plugins: adc::Plugins::new(),
+    };
+    let expected_id = adc_sdk::utils::generate_id("my-group");
+    let group: adc::ConsumerGroup = wire.into();
+    assert_eq!(group.name, "my-group");
+    assert_eq!(group.id.as_deref(), Some(expected_id.as_str()));
+    assert!(group.labels.is_none());
+}
+
+#[test]
+fn read_consumer_preserves_group_id() {
+    let wire = typing::Consumer {
+        username: "alice".into(),
+        desc: None,
+        labels: None,
+        group_id: Some("engineers".into()),
+        plugins: None,
+        credentials: None,
+    };
+    let consumer: adc::Consumer = wire.into();
+    assert_eq!(consumer.group_id.as_deref(), Some("engineers"));
 }

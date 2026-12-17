@@ -25,10 +25,7 @@
 //! per-item transform on the read path (`global_rules`/`plugin_metadata`
 //! already come out of the fetcher shaped as ADC's flat `Plugins` map;
 //! `plugin_configs` gets merged into a route's `plugins` rather than
-//! transformed on its own), or (`ConsumerGroup`) aren't reachable from what
-//! the fetcher currently fetches — APISIX's fetcher doesn't fetch consumer
-//! groups at all, though sync can still write them, so `ConsumerGroup` gets
-//! a write-direction conversion despite having no read-direction one.
+//! transformed on its own). `ConsumerGroup` has both directions.
 
 use std::collections::HashMap;
 
@@ -349,6 +346,7 @@ impl From<typing::Consumer> for adc::Consumer {
             username: consumer.username,
             description: consumer.desc,
             labels: consumer.labels,
+            group_id: consumer.group_id,
             plugins: consumer.plugins,
             credentials,
         }
@@ -571,7 +569,7 @@ impl From<adc::Consumer> for typing::Consumer {
             username: consumer.username,
             desc: consumer.description,
             labels: transform_labels_to_apisix(consumer.labels),
-            group_id: None,
+            group_id: consumer.group_id,
             plugins: consumer.plugins,
             // Credentials are synced as their own independent Events, not
             // nested in the consumer body.
@@ -692,42 +690,58 @@ pub fn transform_stream_route(
     }
 }
 
-/// Builds a consumer group's wire body, plus its member consumers' own
-/// bodies (each stamped with the group's id) — though the operator
-/// currently only writes the group itself (member consumers reach it as
-/// their own separate `Event`s already).
-/// Unlike every other write-direction conversion, the id here is *derived*
-/// (`generate_id(name)`), not taken from the caller — APISIX's consumer
-/// group has no natural identity of its own beyond its plugin set, so ADC
-/// manufactures one from the name and recovers the name back from a label
-/// on read, the same trick used for stream routes.
-pub fn transform_consumer_group(
-    group: adc::ConsumerGroup,
-) -> (typing::ConsumerGroup, Vec<typing::Consumer>) {
-    let id = adc_sdk::utils::generate_id(&group.name);
-
-    let consumers = group
-        .consumers
-        .unwrap_or_default()
-        .into_iter()
-        .map(|consumer| {
-            let mut wire = typing::Consumer::from(consumer);
-            wire.group_id = Some(id.clone());
-            wire
-        })
-        .collect();
+/// Builds a consumer group's wire body.
+/// Prefer an explicit `id` when the caller set one (needed for stable
+/// `consumer-restriction` whitelists); otherwise derive `generate_id(name)`.
+/// The ADC `name` is recovered on read from the `ADC_NAME` label.
+pub fn transform_consumer_group(group: adc::ConsumerGroup) -> typing::ConsumerGroup {
+    let id = group
+        .id
+        .clone()
+        .unwrap_or_else(|| adc_sdk::utils::generate_id(&group.name));
 
     let mut labels = transform_labels_to_apisix(group.labels).unwrap_or_default();
-    labels.insert("ADC_NAME".to_string(), LabelValue::Single(group.name));
+    labels.insert(
+        typing::ADC_NAME_LABEL.to_string(),
+        LabelValue::Single(group.name),
+    );
 
-    let wire_group = typing::ConsumerGroup {
+    typing::ConsumerGroup {
         id,
         desc: group.description,
         labels: Some(labels),
         plugins: group.plugins.unwrap_or_default(),
-    };
+    }
+}
 
-    (wire_group, consumers)
+impl From<typing::ConsumerGroup> for adc::ConsumerGroup {
+    fn from(group: typing::ConsumerGroup) -> Self {
+        let name = group
+            .labels
+            .as_ref()
+            .and_then(|labels| labels.get(typing::ADC_NAME_LABEL))
+            .and_then(|value| match value {
+                LabelValue::Single(s) => Some(s.clone()),
+                LabelValue::Multiple(_) => None,
+            })
+            .unwrap_or_else(|| group.id.clone());
+
+        let mut labels = group.labels;
+        if let Some(map) = labels.as_mut() {
+            map.remove(typing::ADC_NAME_LABEL);
+            if map.is_empty() {
+                labels = None;
+            }
+        }
+
+        adc::ConsumerGroup {
+            id: Some(group.id),
+            name,
+            description: group.desc,
+            labels,
+            plugins: (!group.plugins.is_empty()).then_some(group.plugins),
+        }
+    }
 }
 
 #[cfg(test)]

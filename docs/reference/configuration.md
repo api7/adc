@@ -12,7 +12,8 @@ An ADC configuration file has the following top-level keys:
 
 ```yaml
 services: # Service definitions with routes and upstreams
-consumers: # Consumer definitions with credentials
+consumers: # Consumer definitions with credentials and optional group_id
+consumer_groups: # Shared plugin configuration for consumers (APISIX)
 global_rules: # Global plugin configurations
 plugin_metadata: # Plugin metadata configurations
 ssls: # SSL certificate configurations
@@ -67,6 +68,16 @@ services:
           proxy-rewrite:
             uri: /get
 
+consumer_groups:
+  - id: engineers
+    name: engineers
+    plugins:
+      limit-count:
+        count: 200
+        time_window: 60
+        rejected_code: 503
+        group: grp_engineers
+
 consumers:
   - username: internal-user
     labels:
@@ -82,6 +93,7 @@ consumers:
   - username: partner-user
     labels:
       organisation: API7.ai
+    group_id: engineers
     credentials:
       - name: primary-key
         type: key-auth
@@ -94,6 +106,10 @@ global_rules:
       disable: false
     prefer_name: false
 ```
+
+## Consumer groups (Apache APISIX)
+
+Consumer groups are a top-level resource. Membership is flat: set `consumers[].group_id` to the group's `id` (or, when `id` is omitted, to the id derived from `name`). Nested consumers under `consumer_groups` are not supported. Prefer an explicit `id` when the group id must appear in plugins such as `consumer-restriction` (`type: consumer_group_id`). API7 Enterprise does not sync consumer groups yet.
 
 ## Variables
 
