@@ -90,6 +90,8 @@ OTEL_EXPORTER_OTLP_ENDPOINT=file://$PWD/trace.jsonl adc sync -f adc.yaml --verbo
 
 The `file://` form is an ADC extension, so set it on the `adc` command only, not for the whole shell. A relative path or a host name in the URL turns export off. ADC creates the file readable by its owner only, and appends to an existing file as it is, without changing its permissions.
 
+You can view the file in the Jaeger UI without a collector. On the Search page, open the **Upload** tab and choose the file, and Jaeger lists the traces in it. Open one to see the same timeline as a trace sent to Jaeger. A file that several runs appended to shows one trace per run. The upload only lives in your browser, so a reload drops it and you upload the file again. This was checked with Jaeger 2.23.0, and other versions may differ.
+
 With [`jq`](https://jqlang.org), you can answer the questions above from the file. List the slowest spans in milliseconds:
 
 ```bash
