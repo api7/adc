@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use adc_backend_core::{HttpClient, Method, RequestBuilder, ResourceFilter, concurrent_map_until_err};
+use adc_backend_core::{
+    HttpClient, Method, RequestBuilder, ResourceFilter, concurrent_map_until_err, fetch_span, in_fetch,
+};
 use adc_sdk::resources::{self as adc, Configuration, LabelValue, Plugins};
 use adc_sdk::{BackendError, ResourceType};
 use indexmap::IndexMap;
@@ -179,7 +181,8 @@ impl Fetcher {
         }
 
         concurrent_map_until_err(consumers, Some(self.concurrency), |consumer| {
-            self.with_credentials(consumer)
+            let title = format!("Fetch credentials of consumer \"{}\"", consumer.username);
+            in_fetch(title, self.with_credentials(consumer))
         })
         .await
     }
@@ -192,13 +195,8 @@ impl Fetcher {
         let builder = self.client.request(Method::GET, &path)?;
         // Purpose isn't obvious from the URL alone in a `--verbose 2` dump
         // of N concurrent credential fetches.
-        let response = self
-            .client
-            .execute_described(
-                builder,
-                &format!("Get credentials of consumer \"{}\"", consumer.username),
-            )
-            .await?;
+        let title = format!("Get credentials of consumer \"{}\"", consumer.username);
+        let response = self.client.execute_described(builder, &title).await?;
         if response.status().as_u16() == 404 {
             return Ok(consumer);
         }
@@ -234,16 +232,19 @@ impl Fetcher {
             plugin_metadata,
             stream_routes,
         ) = tokio::try_join!(
-            self.list_services(),
-            self.list_routes(),
-            self.list_upstreams(),
-            self.list_ssls(),
-            self.list_consumers(),
-            self.list_plugin_configs(),
-            self.list_global_rules(),
-            self.list_plugin_metadata(),
-            self.list_stream_routes(),
+            in_fetch("Fetch services", self.list_services()),
+            in_fetch("Fetch routes", self.list_routes()),
+            in_fetch("Fetch upstreams", self.list_upstreams()),
+            in_fetch("Fetch ssls", self.list_ssls()),
+            in_fetch("Fetch consumers", self.list_consumers()),
+            in_fetch("Fetch plugin_configs", self.list_plugin_configs()),
+            in_fetch("Fetch global_rules", self.list_global_rules()),
+            in_fetch("Fetch plugin_metadata", self.list_plugin_metadata()),
+            in_fetch("Fetch stream_routes", self.list_stream_routes()),
         )?;
+
+        // The rest runs in memory only, no request is made.
+        let _resolve = fetch_span("Resolve references").entered();
 
         // Step 2: resolve the two APISIX-only cross-references that don't
         // survive as-is in ADC's model — a route's `plugin_config_id`

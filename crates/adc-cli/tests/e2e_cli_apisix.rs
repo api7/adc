@@ -464,9 +464,12 @@ fn sync_exports_one_trace_with_phases_events_and_requests() {
         assert_eq!(children(&spans, root, phase).len(), 1, "phase {phase}");
     }
     let dump = children(&spans, root, "adc dump")[0];
-    let reads = children(&spans, dump, "GET");
-    assert!(!reads.is_empty(), "the dump reads the gateway");
-    assert!(reads.iter().any(|read| attribute(read, "adc.resource.collection").is_some_and(|value| value["stringValue"] == "services")));
+    let services = children(&spans, dump, "Fetch services");
+    assert_eq!(services.len(), 1, "{spans:?}");
+    let reads = children(&spans, services[0], "GET");
+    assert_eq!(reads.len(), 1, "one list request for the services");
+    assert!(attribute(reads[0], "adc.resource.collection").is_some_and(|value| value["stringValue"] == "services"));
+    assert_eq!(children(&spans, dump, "Resolve references").len(), 1);
 
     let push = children(&spans, root, "adc sync")[0];
     let events = children(&spans, push, "Create service \"cli-e2e-trace-ok\"");
@@ -479,6 +482,40 @@ fn sync_exports_one_trace_with_phases_events_and_requests() {
         assert_eq!(attribute(write, "http.response.status_code").unwrap()["intValue"], "201");
         assert_eq!(status_code(write), 0);
     }
+
+    cleanup(&dir, label);
+}
+
+#[test]
+#[ignore]
+fn a_dump_groups_each_consumer_credentials_fetch_under_fetch_consumers() {
+    if apisix_version() < semver::Version::new(3, 11, 0) {
+        eprintln!("skipping: consumer credentials require apisix >= 3.11.0");
+        return;
+    }
+
+    let dir = scratch_dir("trace_consumers");
+    let label = "adc-cli-e2e=trace-consumers";
+    cleanup(&dir, label);
+    let file = write_file(
+        &dir,
+        "adc.yaml",
+        "consumers:\n  - username: cli_e2e_trace_consumer\n    credentials:\n      - name: cli-e2e-trace-key\n        type: key-auth\n        config:\n          key: cli-e2e-trace-key\n",
+    );
+    let created = adc(&dir, "sync", &["-f", &file, "--label-selector", label]);
+    assert!(created.status.success(), "{}{}", stdout(&created), stderr(&created));
+
+    let (output, spans) = traced_sync(&dir, &file, label);
+
+    assert!(output.status.success(), "{}{}", stdout(&output), stderr(&output));
+    let root = spans.iter().find(|span| span_name(span) == "adc sync" && span["parentSpanId"].as_str().is_none_or(str::is_empty)).unwrap();
+    let dump = children(&spans, root, "adc dump")[0];
+    let consumers = children(&spans, dump, "Fetch consumers");
+    assert_eq!(consumers.len(), 1, "{spans:?}");
+    assert_eq!(children(&spans, consumers[0], "GET").len(), 1, "the consumers list request");
+    let credentials = children(&spans, consumers[0], "Fetch credentials of consumer \"cli_e2e_trace_consumer\"");
+    assert_eq!(credentials.len(), 1, "{spans:?}");
+    assert_eq!(children(&spans, credentials[0], "GET").len(), 1, "the credentials request");
 
     cleanup(&dir, label);
 }
