@@ -1,3 +1,13 @@
+/// The exported name of a `SYNC_EVENT_SPAN_NAME` span, such as
+/// `Create route "orders-list"`. It matches how the console names the event.
+pub fn sync_event_name(
+    event_type: impl std::fmt::Debug,
+    resource_type: impl std::fmt::Display,
+    resource_name: &str,
+) -> String {
+    format!("{event_type:?} {resource_type} \"{resource_name}\"")
+}
+
 /// Records the outcome of one `SYNC_EVENT_SPAN_NAME` span using the OTel
 /// status fields. The span must declare `otel.status_code` and
 /// `otel.status_description` as empty fields.
@@ -41,7 +51,19 @@ mod tests {
     use tracing_subscriber::Layer;
     use tracing_subscriber::layer::{Context, SubscriberExt};
 
-    use super::record_sync_event_outcome;
+    use super::{record_sync_event_outcome, sync_event_name};
+
+    #[test]
+    fn the_event_name_carries_the_resource_name() {
+        #[derive(Debug)]
+        enum Kind {
+            Create,
+        }
+        assert_eq!(
+            sync_event_name(Kind::Create, "route", "orders-list"),
+            "Create route \"orders-list\""
+        );
+    }
 
     #[derive(Clone, Default)]
     struct Recorded(Arc<Mutex<Vec<String>>>);

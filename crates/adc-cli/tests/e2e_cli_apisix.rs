@@ -469,7 +469,7 @@ fn sync_exports_one_trace_with_phases_events_and_requests() {
     assert!(reads.iter().any(|read| attribute(read, "adc.resource.collection").is_some_and(|value| value["stringValue"] == "services")));
 
     let push = children(&spans, root, "adc sync")[0];
-    let events = children(&spans, push, "Create service");
+    let events = children(&spans, push, "Create service \"cli-e2e-trace-ok\"");
     assert_eq!(events.len(), 1, "{spans:?}");
     assert!(attribute(events[0], "adc.resource.name").is_some_and(|value| value["stringValue"] == "cli-e2e-trace-ok"));
     let writes = children(&spans, events[0], "PUT");

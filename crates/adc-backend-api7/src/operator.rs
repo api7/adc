@@ -105,7 +105,7 @@ impl Operator {
         name = SYNC_EVENT_SPAN_NAME,
         skip_all,
         fields(
-            otel.name = %format!("{:?} {}", event.event_type(), event.resource_type),
+            otel.name = %adc_backend_core::sync_event_name(event.event_type(), event.resource_type, &event.resource_name),
             adc.resource.type = %event.resource_type,
             adc.resource.name = %event.resource_name,
             adc.event.type = ?event.event_type(),
@@ -263,7 +263,7 @@ fn report_cascaded(
     for child in children {
         let _span = tracing::info_span!(
             SYNC_EVENT_SPAN_NAME,
-            otel.name = %format!("{:?} {}", child.event_type(), child.resource_type),
+            otel.name = %adc_backend_core::sync_event_name(child.event_type(), child.resource_type, &child.resource_name),
             adc.resource.type = %child.resource_type,
             adc.resource.name = %child.resource_name,
             adc.event.type = ?child.event_type(),
@@ -585,7 +585,7 @@ mod tests {
         assert_eq!(
             spans,
             ["child-1", "child-2"].map(|child| format!(
-                "sync_event otel.name=Delete route adc.resource.type=route adc.resource.name={child} adc.event.type=Delete adc.cascaded_by=service \"svc1\" otel.status_code=\"OK\""
+                "sync_event otel.name=Delete route \"{child}\" adc.resource.type=route adc.resource.name={child} adc.event.type=Delete adc.cascaded_by=service \"svc1\" otel.status_code=\"OK\""
             ))
         );
     }

@@ -30,7 +30,7 @@ adc sync
     http_request GET ...
   adc diff                 compare local and remote
   adc sync                 push the events
-    sync_event Create service demo-svc
+    sync_event Create service "demo-svc"
       http_request PUT ...
 ```
 
@@ -57,7 +57,7 @@ Spans follow the OpenTelemetry semantic conventions wherever one exists, and the
 | Task root, CLI and controller | `adc <task>` | internal | `adc.task`, `adc.mode`, and for the controller `adc.backend.namespace`, `adc.backend.name`, `adc.reason` |
 | Task root, ingress-server | `{method} {route}`, such as `PUT /sync` | server | `http.request.method`, `http.route`, `http.response.status_code`, `error.type` on a 5xx, plus `adc.task` and `adc.mode` |
 | Phase | `adc <phase>` | internal | `adc.phase` |
-| `sync_event` | `{event type} {resource type}`, such as `Create route` | internal | `adc.resource.type`, `adc.resource.name`, `adc.event.type`, `adc.cascaded_by` for a child removed with its parent |
+| `sync_event` | `{event type} {resource type} "{resource name}"`, such as `Create route "orders-list"`, the same text the console prints | internal | `adc.resource.type`, `adc.resource.name`, `adc.event.type`, `adc.cascaded_by` for a child removed with its parent |
 | `http_request` | `{method}`, such as `PUT` | client | `http.request.method`, `url.full` with credentials redacted, `server.address`, `server.port`, `network.protocol.version`, `http.response.status_code`, `error.type`, plus the `adc.*` data below |
 
 Status follows the conventions too. A root, phase or `sync_event` span that failed has status `ERROR` and a description. A `sync` phase whose push returned failed results is an error too, even when the push itself succeeded, which is how a push that does not stop at the first failure reports. An `http_request` is an error on a transport failure or a response of 400 or above, with `error.type` set to the status code or to a short failure class. A server request is an error only for a 5xx, a 4xx leaves the span unset, because the conventions say a client mistake is not a server failure. A command interrupted with Ctrl-C is marked failed as well.

@@ -24,7 +24,9 @@ pub use resource_filter::{ResourceFilter, filter_configuration_by_labels};
 pub use resource_path::resource_type_collection_name;
 pub use retry::RetryPolicy;
 pub use phase::{PHASE_SPAN_NAME, in_phase, in_sync_phase, phase_span, record_failure};
-pub use sync_event::{EXPORT_ONLY_TARGET, record_event_value, record_sync_event_outcome};
+pub use sync_event::{
+    EXPORT_ONLY_TARGET, record_event_value, record_sync_event_outcome, sync_event_name,
+};
 pub use tls::TlsConfig;
 
 pub use reqwest::{Client, Method, RequestBuilder, Response};
