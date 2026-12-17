@@ -103,6 +103,49 @@ where
     }
 }
 
+/// Runs two independent stages at the same time but reports them one after
+/// the other, so the output matches running `first` then `second`: the second
+/// stage only starts its display once the first one has succeeded, and a
+/// failed first stage drops the second without ever reporting it.
+pub async fn stage_pair<A, B, E>(
+    first_message: &str,
+    first: impl Future<Output = Result<A, E>>,
+    second_message: &str,
+    second: impl Future<Output = Result<B, E>>,
+) -> Result<(A, B), E> {
+    let (opened, wait) = tokio::sync::oneshot::channel::<()>();
+    let first = async {
+        let value = stage(first_message, first).await?;
+        let _ = opened.send(());
+        Ok(value)
+    };
+    let second = async {
+        tokio::pin!(second);
+        // A dropped sender means the first stage failed, which ends the pair.
+        let gate = async {
+            if wait.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::pin!(gate);
+        let early = tokio::select! {
+            out = &mut second => Some(out),
+            () = &mut gate => None,
+        };
+        if early.is_some() {
+            gate.await;
+        }
+        stage(second_message, async {
+            match early {
+                Some(out) => out,
+                None => second.await,
+            }
+        })
+        .await
+    };
+    tokio::try_join!(first, second)
+}
+
 pub fn finish_ok() {
     if VERBOSE.load(Ordering::Relaxed) > 0 && !interactive() {
         print_line('\u{2605}', "star", "All is well, see you next time!");
@@ -218,7 +261,66 @@ pub fn percent_and_eta(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
     use super::*;
+
+    async fn within<T>(future: impl Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(5), future)
+            .await
+            .expect("stages ran one after the other")
+    }
+
+    #[tokio::test]
+    async fn both_stages_run_at_the_same_time() {
+        let (signal, wait) = tokio::sync::oneshot::channel();
+        let first = async {
+            wait.await.unwrap();
+            Ok::<_, &str>(1)
+        };
+        let second = async {
+            signal.send(()).unwrap();
+            Ok::<_, &str>(2)
+        };
+
+        let result = within(stage_pair("first", first, "second", second)).await;
+
+        assert_eq!(result, Ok((1, 2)));
+    }
+
+    #[tokio::test]
+    async fn a_failed_first_stage_cancels_the_second() {
+        struct Dropped(Arc<AtomicBool>);
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard = Dropped(dropped.clone());
+        let first = async { Err::<u8, _>("first failed") };
+        let second = async move {
+            let _guard = guard;
+            std::future::pending::<Result<u8, &str>>().await
+        };
+
+        let result = within(stage_pair("first", first, "second", second)).await;
+
+        assert_eq!(result, Err("first failed"));
+        assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_failed_second_stage_is_returned_after_the_first_succeeds() {
+        let first = async { Ok::<_, &str>(1) };
+        let second = async { Err::<u8, _>("second failed") };
+
+        let result = within(stage_pair("first", first, "second", second)).await;
+
+        assert_eq!(result, Err("second failed"));
+    }
 
     #[test]
     fn percent_and_eta_does_not_overflow_when_completed_times_100_exceeds_u64() {

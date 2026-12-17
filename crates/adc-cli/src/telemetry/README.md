@@ -34,6 +34,8 @@ adc sync
       http_request PUT ...
 ```
 
+In `adc sync` and `adc diff`, `adc load` and `adc dump` run at the same time, so their spans overlap and both end before `adc diff` starts. If `adc load` fails, the pending `adc dump` is cancelled and its requests end without a status. The console still reports the two steps one after the other.
+
 The controller has `adc dump`, `adc diff` and `adc sync` under each push, one set per round. A request span exists only when a layer wants debug spans, so `http_request` is exported at `--verbose 2` or `RUST_LOG=...debug` and is absent at the default `--verbose 1`.
 
 | Mode | A root span covers | How many |
