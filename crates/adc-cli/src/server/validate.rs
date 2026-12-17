@@ -13,8 +13,13 @@ use super::schema::{self, ValidateInput};
 use super::{backend, bad_request, internal_error};
 use crate::config;
 use crate::pipeline;
+use crate::telemetry;
 
 pub async fn validate_handler(body: Bytes) -> Response {
+    telemetry::run_request("validate", "PUT", "/validate", handle(body)).await
+}
+
+async fn handle(body: Bytes) -> Response {
     let input: ValidateInput = match serde_json::from_slice(&body) {
         Ok(input) => input,
         Err(error) => {

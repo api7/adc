@@ -26,3 +26,7 @@ These files describe implementation-specific behavior for ADC backends:
 - [Apache APISIX backend](../crates/adc-backend-apisix/README.md)
 - [Apache APISIX Standalone backend for the Ingress Controller](../crates/adc-backend-apisix-standalone/README.md)
 - [API7 Enterprise backend](../crates/adc-backend-api7/README.md)
+
+These files describe how the `adc` binary behaves:
+
+- [Trace export](../crates/adc-cli/src/telemetry/README.md) covers the environment variables that turn on OpenTelemetry export, what one trace contains for a command, a server request and a controller push, and how verbosity filters it.

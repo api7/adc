@@ -6,12 +6,23 @@ use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
+use tracing_subscriber::filter::{FilterExt, filter_fn};
+use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::{EnvFilter, Layer};
 
-pub fn init() {
-    let level = std::env::var("ADC_INGRESS_LOG_LEVEL").unwrap_or_else(|_| "info".to_string());
-    let env_filter =
-        tracing_subscriber::EnvFilter::try_new(&level).unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    tracing_subscriber::fmt().json().with_env_filter(env_filter).init();
+use crate::telemetry::{BoxedLayer, console_visible};
+
+/// `spec` is an `EnvFilter` directive string; an invalid one means `info`.
+pub(crate) fn console_layer<W>(spec: &str, writer: W) -> BoxedLayer
+where
+    W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+{
+    let env_filter = EnvFilter::try_new(spec).unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt::layer()
+        .json()
+        .with_writer(writer)
+        .with_filter(env_filter.and(filter_fn(console_visible)))
+        .boxed()
 }
 
 pub async fn request_logger(request: Request, next: Next) -> Response {
@@ -25,7 +36,9 @@ pub async fn request_logger(request: Request, next: Next) -> Response {
         Ok(bytes) => bytes,
         Err(error) => {
             tracing::warn!(request_id = %request_id, %error, "failed to read request body");
-            let status = if std::error::Error::source(&error).is_some_and(|source| source.is::<http_body_util::LengthLimitError>()) {
+            let status = if std::error::Error::source(&error)
+                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
+            {
                 axum::http::StatusCode::PAYLOAD_TOO_LARGE
             } else {
                 axum::http::StatusCode::BAD_REQUEST
@@ -63,8 +76,32 @@ pub fn redact_request_body(body: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use serde_json::json;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    use super::*;
+
+    fn capture_script(with_root: bool) -> String {
+        use crate::telemetry::testing::{Buffer, script};
+
+        let buffer = Buffer::default();
+        let writer = buffer.clone();
+        let subscriber =
+            tracing_subscriber::registry().with(console_layer("trace", move || writer.clone()));
+        tracing::subscriber::with_default(subscriber, || script(with_root));
+        let timestamp = regex::Regex::new(r"\d{4}-\d\d-\d\dT[\d:.]+Z").unwrap();
+        timestamp.replace_all(&buffer.text(), "TS").into_owned()
+    }
+
+    #[test]
+    fn a_task_root_span_never_changes_server_console_output() {
+        let without = capture_script(false);
+        let with = capture_script(true);
+        assert!(without.contains("w outside"), "{without}");
+        assert_eq!(with, without);
+        assert!(!with.contains("internal"), "{with}");
+        assert!(!with.contains("adc_task"), "{with}");
+    }
 
     #[test]
     fn redacts_tls_client_key_while_preserving_other_fields() {
@@ -78,7 +115,8 @@ mod tests {
 
     #[test]
     fn redacts_the_backend_token() {
-        let body = json!({"task": {"opts": {"backend": "apisix", "token": "SECRET"}, "config": {}}});
+        let body =
+            json!({"task": {"opts": {"backend": "apisix", "token": "SECRET"}, "config": {}}});
         let redacted = redact_request_body(&body);
         assert_eq!(
             redacted,

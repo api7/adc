@@ -326,6 +326,7 @@ mod tests {
     }
 
     async fn send(router: Router, method: &str, path: &str, body: &str) -> (StatusCode, Value) {
+        crate::telemetry::testing::ensure_global_default();
         let request = Request::builder()
             .method(method)
             .uri(path)
@@ -339,6 +340,92 @@ mod tests {
             .unwrap();
         let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         (status, json)
+    }
+
+    fn unreachable_sync_body(cache_key: &str) -> String {
+        serde_json::json!({
+            "task": {"opts": {"backend": "apisix", "server": "http://127.0.0.1:1", "token": "t", "cacheKey": cache_key}, "config": {}}
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn sync_and_validate_requests_each_make_a_root_span() {
+        let export = crate::telemetry::testing::Export::start();
+        send(adc_router(), "PUT", "/sync", "{}").await;
+        send(adc_router(), "PUT", "/validate", "{}").await;
+
+        let spans = export.spans();
+        let mut names: Vec<_> = spans.iter().map(|span| span.name.to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["PUT /sync", "PUT /validate"]);
+        for span in &spans {
+            let mode = span.attributes.iter().find(|attribute| attribute.key.as_str() == "adc.mode");
+            assert_eq!(mode.map(|attribute| attribute.value.to_string()).as_deref(), Some("ingress-server"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_error_leaves_the_server_span_unset_and_a_server_error_fails_it() {
+        use opentelemetry::trace::{SpanKind, Status};
+
+        let export = crate::telemetry::testing::Export::start();
+        let (status, _) = send(adc_router(), "PUT", "/sync", "not json").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        crate::telemetry::run_request("sync", "PUT", "/sync", async {
+            (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response()
+        })
+        .await;
+
+        let spans = export.spans();
+        let roots: Vec<_> = spans.iter().filter(|span| span.name == "PUT /sync").collect();
+        assert_eq!(roots.len(), 2);
+        assert!(roots.iter().all(|span| span.span_kind == SpanKind::Server));
+        let statuses: Vec<_> = roots.iter().map(|span| span.status.clone()).collect();
+        assert!(statuses.contains(&Status::Unset), "{statuses:?}");
+        assert!(statuses.contains(&Status::Error { description: "HTTP 500".into() }), "{statuses:?}");
+    }
+
+    #[tokio::test]
+    async fn the_health_check_makes_no_root_span() {
+        let export = crate::telemetry::testing::Export::start();
+        send(status_router(Arc::new(AtomicBool::new(true))), "GET", "/healthz/ready", "").await;
+        assert!(export.spans().is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_concurrent_sync_requests_make_two_unrelated_traces() {
+        let export = crate::telemetry::testing::Export::start();
+        let first = unreachable_sync_body("first");
+        let second = unreachable_sync_body("second");
+        let answers = tokio::join!(send(adc_router(), "PUT", "/sync", &first), send(adc_router(), "PUT", "/sync", &second));
+        let _ = answers;
+
+        let spans = export.spans();
+        let roots: Vec<_> = spans.iter().filter(|span| span.name == "PUT /sync").collect();
+        assert_eq!(roots.len(), 2, "{spans:?}");
+        assert_ne!(roots[0].span_context.trace_id(), roots[1].span_context.trace_id());
+        for root in &roots {
+            let trace = root.span_context.trace_id();
+            let requests: Vec<_> = spans
+                .iter()
+                .filter(|span| span.name == "GET" && span.span_context.trace_id() == trace)
+                .collect();
+            assert!(!requests.is_empty(), "every trace reaches the backend client: {spans:?}");
+            for request in requests {
+                assert_eq!(request.span_kind, opentelemetry::trace::SpanKind::Client);
+                assert!(matches!(request.status, opentelemetry::trace::Status::Error { .. }), "{:?}", request.status);
+                let keys: Vec<_> = request.attributes.iter().map(|attribute| attribute.key.as_str()).collect();
+                for expected in ["http.request.method", "url.full", "server.address", "server.port", "error.type"] {
+                    assert!(keys.contains(&expected), "{expected} is missing from {keys:?}");
+                }
+            }
+        }
+        for span in spans.iter().filter(|span| span.name != "PUT /sync") {
+            let parent = spans.iter().find(|other| other.span_context.span_id() == span.parent_span_id);
+            let parent = parent.unwrap_or_else(|| panic!("{} has no parent in the export", span.name));
+            assert_eq!(parent.span_context.trace_id(), span.span_context.trace_id());
+        }
     }
 
     #[tokio::test]

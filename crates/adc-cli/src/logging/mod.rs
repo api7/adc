@@ -15,12 +15,11 @@ use tracing_indicatif::IndicatifLayer;
 use tracing_indicatif::writer::{IndicatifWriter, Stderr};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::Layer;
-use tracing_subscriber::filter::filter_fn;
+use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::fmt::MakeWriter;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::progress;
+use crate::telemetry::{BoxedLayer, console_visible};
 
 mod http_debug;
 mod sync_debug;
@@ -49,12 +48,24 @@ impl<'a> MakeWriter<'a> for RoutingWriter {
     }
 }
 
-pub fn init(verbose: u8) {
-    let log_filter = match verbose {
+/// The console filter when `RUST_LOG` does not say otherwise. At `--verbose 2`
+/// every crate of this workspace logs at debug. It is deliberately a literal
+/// of its own: the exporter has separate defaults, and changing those must not
+/// change what the console prints.
+fn console_spec(verbose: u8) -> &'static str {
+    match verbose {
         0 => "off",
         1 => "warn",
-        _ => "warn,adc_sdk=debug,adc_differ=debug,adc_backend_apisix=debug,adc_cli=debug",
-    };
+        _ => {
+            "warn,adc=debug,adc_sdk=debug,adc_differ=debug,adc_backend_core=debug,\
+             adc_backend_apisix=debug,adc_backend_api7=debug,adc_converter_openapi=debug,\
+             adc_controller=debug"
+        }
+    }
+}
+
+pub(crate) fn console_layers(verbose: u8) -> Vec<BoxedLayer> {
+    let log_filter = console_spec(verbose);
 
     let indicatif_layer = IndicatifLayer::new();
     let show_progress = verbose > 0;
@@ -63,6 +74,43 @@ pub fn init(verbose: u8) {
     // before `progress::set_verbose` does.
     let interactive = std::io::stderr().is_terminal() && verbose < 2;
 
+    let routing_writer = RoutingWriter {
+        fallback: indicatif_layer.get_stderr_writer(),
+    };
+
+    // `--verbose 0` is an absolute "silence everything" promise (see this
+    // module's own doc comment), not a default `RUST_LOG` can override — an
+    // unrelated `RUST_LOG` left in the environment (or loaded from a stray
+    // `.env`) must not un-silence it.
+    let env_filter = if verbose == 0 {
+        EnvFilter::new(log_filter)
+    } else {
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(log_filter))
+    };
+
+    let mut layers = layers_with_writer(verbose, interactive, routing_writer, env_filter);
+    layers.push(
+        indicatif_layer
+            .with_filter(filter_fn(move |metadata| {
+                show_progress && draws_spinner(metadata.name())
+            }))
+            .boxed(),
+    );
+    layers
+}
+
+/// Every console layer except the spinner layer, which is tied to the real
+/// terminal. `env_filter` only governs the text layer; the others pick their
+/// spans by name.
+pub(crate) fn layers_with_writer<W>(
+    verbose: u8,
+    interactive: bool,
+    writer: W,
+    env_filter: EnvFilter,
+) -> Vec<BoxedLayer>
+where
+    W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+{
     let sync_debug_layer = sync_debug::SyncDebugLayer.with_filter(filter_fn(move |metadata| {
         metadata.name() == adc_sdk::SYNC_EVENT_SPAN_NAME && !interactive && verbose == 2
     }));
@@ -85,38 +133,20 @@ pub fn init(verbose: u8) {
                 || metadata.name() == adc_sdk::SYNC_EVENT_SPAN_NAME)
     }));
 
-    let routing_writer = RoutingWriter {
-        fallback: indicatif_layer.get_stderr_writer(),
-    };
+    let text_layer = tracing_subscriber::fmt::layer()
+        .with_writer(writer)
+        .with_target(false)
+        .without_time()
+        .with_ansi(interactive)
+        .with_filter(env_filter.and(filter_fn(console_visible)));
 
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(routing_writer)
-                .with_target(false)
-                .without_time()
-                .with_ansi(interactive)
-                .with_filter(
-                    // `--verbose 0` is an absolute "silence everything"
-                    // promise (see this module's own doc comment), not a
-                    // default `RUST_LOG` can override — an unrelated
-                    // `RUST_LOG` left in the environment (or loaded from a
-                    // stray `.env`) must not un-silence it.
-                    if verbose == 0 {
-                        EnvFilter::new(log_filter)
-                    } else {
-                        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(log_filter))
-                    },
-                ),
-        )
-        .with(sync_debug_layer)
-        .with(sync_slots_layer)
-        .with(sync_report_layer)
-        .with(http_debug_layer)
-        .with(indicatif_layer.with_filter(filter_fn(move |metadata| {
-            show_progress && draws_spinner(metadata.name())
-        })))
-        .init();
+    vec![
+        text_layer.boxed(),
+        sync_debug_layer.boxed(),
+        sync_slots_layer.boxed(),
+        sync_report_layer.boxed(),
+        http_debug_layer.boxed(),
+    ]
 }
 
 /// `IndicatifLayer` draws a row for every span it accepts, including the
@@ -124,11 +154,16 @@ pub fn init(verbose: u8) {
 /// `progress` are allowed. Never add `http_request` here: `IndicatifLayer`
 /// panics under concurrent spans of that name.
 fn draws_spinner(span_name: &str) -> bool {
-    matches!(span_name, progress::STAGE_SPAN_NAME | progress::INFO_SPAN_NAME)
+    matches!(
+        span_name,
+        progress::STAGE_SPAN_NAME | progress::INFO_SPAN_NAME
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use tracing_subscriber::layer::SubscriberExt;
+
     use super::*;
 
     #[test]
@@ -142,9 +177,69 @@ mod tests {
             "pop_frame",
             "popped",
             adc_sdk::SYNC_EVENT_SPAN_NAME,
+            adc_sdk::ADC_TASK_SPAN_NAME,
+            adc_backend_core::PHASE_SPAN_NAME,
             adc_backend_core::HTTP_REQUEST_SPAN_NAME,
         ] {
             assert!(!draws_spinner(name), "{name} should not draw a spinner");
+        }
+    }
+
+    fn capture(verbose: u8, interactive: bool, with_root: bool) -> String {
+        use crate::telemetry::testing::{Buffer, script};
+
+        let buffer = Buffer::default();
+        let writer = buffer.clone();
+        let layers = layers_with_writer(
+            verbose,
+            interactive,
+            move || writer.clone(),
+            EnvFilter::new("trace"),
+        );
+        let subscriber = tracing_subscriber::registry().with(layers);
+        tracing::subscriber::with_default(subscriber, || script(with_root));
+        buffer.text()
+    }
+
+    #[test]
+    fn a_task_root_span_never_changes_console_output() {
+        for verbose in [0, 1, 2] {
+            for interactive in [false, true] {
+                let without = capture(verbose, interactive, false);
+                let with = capture(verbose, interactive, true);
+                assert!(without.contains("w outside"), "{without}");
+                assert_eq!(
+                    with, without,
+                    "verbose {verbose}, interactive {interactive}"
+                );
+                assert!(!with.contains("internal"), "{with}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_default_console_spec_per_verbose() {
+        assert_eq!(console_spec(0), "off");
+        assert_eq!(console_spec(1), "warn");
+        for verbose in [2, 3] {
+            for target in [
+                "adc",
+                "adc_sdk",
+                "adc_differ",
+                "adc_backend_core",
+                "adc_backend_apisix",
+                "adc_backend_api7",
+                "adc_converter_openapi",
+                "adc_controller",
+            ] {
+                assert!(
+                    console_spec(verbose).contains(&format!("{target}=debug")),
+                    "{target}"
+                );
+            }
+            assert!(
+                tracing_subscriber::EnvFilter::try_new(console_spec(verbose)).is_ok()
+            );
         }
     }
 }

@@ -74,12 +74,12 @@ fn write_file(dir: &std::path::Path, name: &str, content: &str) -> PathBuf {
 }
 
 /// An `adc` command with a clean environment, so the developer's own `ADC_*`
-/// variables cannot leak into a test.
+/// and `OTEL_*` variables cannot leak into a test.
 fn command(dir: &std::path::Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_adc"));
     command.current_dir(dir);
     for (key, _) in std::env::vars() {
-        if key.starts_with("ADC_") {
+        if key.starts_with("ADC_") || key.starts_with("OTEL_") {
             command.env_remove(key);
         }
     }
@@ -133,6 +133,165 @@ fn lint_accepts_a_valid_configuration() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("Configuration is valid."), "{}", stdout(&output));
+}
+
+/// Accepts OTLP over HTTP requests on a loopback port, answers each with an
+/// empty `200`, and sends every request body through the channel. Returns the
+/// endpoint URL.
+fn spawn_trace_receiver() -> (String, std::sync::mpsc::Receiver<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let (head_end, length) = loop {
+                let Ok(read) = stream.read(&mut chunk) else { break (0, 0) };
+                if read == 0 {
+                    break (0, 0);
+                }
+                raw.extend_from_slice(&chunk[..read]);
+                if let Some(end) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&raw[..end]).to_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    break (end + 4, length);
+                }
+            };
+            while raw.len() < head_end + length {
+                let Ok(read) = stream.read(&mut chunk) else { break };
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..read]);
+            }
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = sender.send(raw[head_end.min(raw.len())..].to_vec());
+        }
+    });
+    (url, receiver)
+}
+
+fn exported_bodies(receiver: &std::sync::mpsc::Receiver<Vec<u8>>, until: &str) -> Vec<u8> {
+    let mut all = Vec::new();
+    while let Ok(body) = receiver.recv_timeout(std::time::Duration::from_secs(10)) {
+        all.extend(body);
+        if all.windows(until.len()).any(|window| window == until.as_bytes()) {
+            break;
+        }
+    }
+    all
+}
+
+#[test]
+fn a_successful_command_exports_its_root_span_to_the_trace_endpoint() {
+    let dir = scratch_dir("trace_export_ok");
+    let file = write_file(&dir, "adc.yaml", VALID_CONFIG);
+    let (endpoint, receiver) = spawn_trace_receiver();
+
+    let output = command(&dir)
+        .args(["lint", "-f", file.to_str().unwrap()])
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+        .output()
+        .expect("failed to run the adc binary");
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let body = exported_bodies(&receiver, "adc lint");
+    assert!(body.windows(8).any(|window| window == b"adc lint"), "exported {} bytes", body.len());
+}
+
+#[test]
+fn a_failing_command_still_exports_its_root_span_before_it_exits() {
+    let dir = scratch_dir("trace_export_failure");
+    let (endpoint, receiver) = spawn_trace_receiver();
+
+    let output = command(&dir)
+        .args(["lint", "-f", "missing.yaml"])
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+        .output()
+        .expect("failed to run the adc binary");
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let body = exported_bodies(&receiver, "adc lint");
+    assert!(body.windows(8).any(|window| window == b"adc lint"), "exported {} bytes", body.len());
+}
+
+/// A command stuck on an unresponsive gateway and then interrupted is the
+/// case where its trace is most wanted.
+#[test]
+fn an_interrupted_command_exports_its_root_span_and_exits_130() {
+    let dir = scratch_dir("trace_export_interrupt");
+    let (endpoint, receiver) = spawn_trace_receiver();
+    let gateway = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", gateway.local_addr().unwrap());
+
+    let mut child = command(&dir)
+        .args(["ping", "--server", &server, "--token", "secret"])
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // The gateway accepts the connection and never answers.
+    let (_held, _) = gateway.accept().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    // SAFETY: the pid is this test's own still running child.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(130));
+    let body = exported_bodies(&receiver, "adc ping");
+    assert!(body.windows(8).any(|window| window == b"adc ping"), "exported {} bytes", body.len());
+}
+
+#[test]
+fn a_trace_file_receives_the_root_span_as_one_json_line() {
+    let dir = scratch_dir("trace_file");
+    let file = write_file(&dir, "adc.yaml", VALID_CONFIG);
+    let trace = dir.join("trace.jsonl");
+
+    let output = command(&dir)
+        .args(["lint", "-f", file.to_str().unwrap()])
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", format!("file://{}", trace.display()))
+        .output()
+        .expect("failed to run the adc binary");
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = std::fs::read_to_string(&trace).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    let value: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    let spans = &value["resourceSpans"][0]["scopeSpans"][0]["spans"];
+    assert!(spans.as_array().unwrap().iter().any(|span| span["name"] == "adc lint"), "{text}");
+}
+
+#[test]
+fn an_unreachable_trace_endpoint_changes_neither_output_nor_exit_code() {
+    let dir = scratch_dir("trace_unreachable");
+    let file = write_file(&dir, "adc.yaml", VALID_CONFIG);
+    let args = ["lint", "-f", file.to_str().unwrap()];
+    let baseline = adc(&dir, &args);
+
+    let started = std::time::Instant::now();
+    let exporting = command(&dir)
+        .args(args)
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
+        .output()
+        .expect("failed to run the adc binary");
+
+    assert_eq!(exporting.status.code(), baseline.status.code());
+    assert_eq!(stdout(&exporting), stdout(&baseline));
+    let clock = regex::Regex::new(r"\[\d\d:\d\d:\d\d [AP]M\]").unwrap();
+    assert_eq!(
+        clock.replace_all(&stderr(&exporting), "[TIME]"),
+        clock.replace_all(&stderr(&baseline), "[TIME]")
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
 }
 
 #[test]

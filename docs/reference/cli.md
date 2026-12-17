@@ -46,6 +46,10 @@ adc ping --backend api7ee --server "https://localhost:7443"
 
 Other options, such as label selectors, resource type filters, input files, and output files, must be passed as command-line flags. Run `adc help [command]` to see all options for a command.
 
+### Exporting Traces
+
+ADC can export what it does as OpenTelemetry traces, which helps when a sync is slow or fails in CI. Export is off unless you set an OTLP endpoint, for example `OTEL_EXPORTER_OTLP_ENDPOINT`. A command exports nothing at `--verbose 0`, whatever the endpoint and `RUST_LOG` say, so use `--verbose 1` or higher. Each command becomes one trace, with its load, dump, diff and sync steps and every synced resource as spans under it. Gateway requests are spans too, but only when debug is enabled, with `--verbose 2` or a debug `RUST_LOG`. `--verbose` and `RUST_LOG` decide how much detail is exported. With `--verbose 2`, or a debug `RUST_LOG` at any verbosity above 0, the traces include request and response bodies and the whole configuration of each synced resource without redaction, which can include plugin configuration and credentials, ADC does not redact or filter this data, so the user is responsible for keeping it from leaking: send such traces only to a collector you trust, or keep debug off. A failed command or a command interrupted with Ctrl-C leaves a trace marked as an error. See [Trace export](../../crates/adc-cli/src/telemetry/README.md#turning-export-on) for the variables, [what one trace is](../../crates/adc-cli/src/telemetry/README.md#what-one-trace-is) and [the filtering rules](../../crates/adc-cli/src/telemetry/README.md#filtering).
+
 ## Common Backend Options
 
 The options below include global options and backend connection options used by commands that talk to a backend (`ping`, `sync`, `dump`, `diff`, `validate`). Use the Env Variable column to see which options can be configured through the environment.

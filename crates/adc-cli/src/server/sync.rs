@@ -16,8 +16,13 @@ use super::{backend, bad_request, internal_error, sync_lock};
 use crate::config;
 use crate::error::CliError;
 use crate::pipeline;
+use crate::telemetry;
 
 pub async fn sync_handler(body: Bytes) -> Response {
+    telemetry::run_request("sync", "PUT", "/sync", handle(body)).await
+}
+
+async fn handle(body: Bytes) -> Response {
     let input: SyncInput = match serde_json::from_slice(&body) {
         Ok(input) => input,
         Err(error) => return bad_request(json!({"message": error.to_string(), "errors": []})),
@@ -96,7 +101,7 @@ async fn run(
     };
 
     let events_for_output = is_apisix_standalone.then(|| events.clone());
-    let results = gateway.sync(events, sync_opts).await?;
+    let results = adc_backend_core::in_sync_phase(gateway.sync(events, sync_opts)).await?;
     match events_for_output {
         Some(events) => Ok(output_for_apisix_standalone(gateway.as_ref(), &local, &events, &results).await),
         None => Ok((StatusCode::ACCEPTED, output(&results))),

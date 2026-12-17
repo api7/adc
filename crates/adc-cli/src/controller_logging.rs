@@ -3,31 +3,44 @@
 //! the one-shot commands.
 
 use adc_controller::LogFormat;
-use tracing::Subscriber;
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::{EnvFilter, Layer};
+
+use crate::telemetry::{BoxedLayer, console_visible};
 
 /// `spec` is the value of `RUST_LOG`. An unset or invalid value means `info`.
-fn filter(spec: Option<&str>) -> EnvFilter {
-    spec.and_then(|spec| EnvFilter::try_new(spec).ok()).unwrap_or_else(|| EnvFilter::new("info"))
+pub(crate) fn filter(spec: Option<&str>) -> EnvFilter {
+    spec.and_then(|spec| EnvFilter::try_new(spec).ok())
+        .unwrap_or_else(|| EnvFilter::new("info"))
 }
 
-fn subscriber<W>(format: LogFormat, writer: W, filter: EnvFilter) -> Box<dyn Subscriber + Send + Sync>
+pub(crate) fn console_layer<W>(format: LogFormat, writer: W, filter: EnvFilter) -> BoxedLayer
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    let builder = tracing_subscriber::fmt().with_writer(writer).with_env_filter(filter).with_ansi(false);
+    let filter = filter.and(filter_fn(console_visible));
+    let layer = tracing_subscriber::fmt::layer()
+        .with_writer(writer)
+        .with_ansi(false);
     match format {
-        LogFormat::Text => Box::new(builder.finish()),
-        LogFormat::Json => Box::new(builder.json().finish()),
+        LogFormat::Text => layer.with_filter(filter).boxed(),
+        LogFormat::Json => layer.json().with_filter(filter).boxed(),
     }
 }
 
-pub fn init(format: LogFormat) {
-    let spec = std::env::var("RUST_LOG").ok();
-    let subscriber = subscriber(format, std::io::stderr, filter(spec.as_deref()));
-    // A second global subscriber would be a bug in `main`, not a reason to fail the controller.
-    let _ = tracing::subscriber::set_global_default(subscriber);
+#[cfg(test)]
+fn subscriber<W>(
+    format: LogFormat,
+    writer: W,
+    filter: EnvFilter,
+) -> Box<dyn tracing::Subscriber + Send + Sync>
+where
+    W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+{
+    use tracing_subscriber::layer::SubscriberExt;
+
+    Box::new(tracing_subscriber::registry().with(console_layer(format, writer, filter)))
 }
 
 #[cfg(test)]
@@ -90,7 +103,10 @@ mod tests {
         assert!(output.contains("adc::controller_logging"), "{output}");
         assert!(output.contains("namespace=\"default\""), "{output}");
         let first = output.lines().next().unwrap();
-        assert!(first.chars().next().unwrap().is_ascii_digit(), "a leading timestamp: {first}");
+        assert!(
+            first.chars().next().unwrap().is_ascii_digit(),
+            "a leading timestamp: {first}"
+        );
     }
 
     #[test]
@@ -100,5 +116,28 @@ mod tests {
         assert_eq!(line["fields"]["message"], "pass finished");
         assert_eq!(line["fields"]["namespace"], "default");
         assert_eq!(line["level"], "INFO");
+    }
+
+    fn capture_script(format: LogFormat, with_root: bool) -> String {
+        use crate::telemetry::testing::{Buffer, script};
+
+        let buffer = Buffer::default();
+        let writer = buffer.clone();
+        let subscriber = subscriber(format, move || writer.clone(), filter(Some("trace")));
+        tracing::subscriber::with_default(subscriber, || script(with_root));
+        let timestamp = regex::Regex::new(r"\d{4}-\d\d-\d\dT[\d:.]+Z").unwrap();
+        timestamp.replace_all(&buffer.text(), "TS").into_owned()
+    }
+
+    #[test]
+    fn a_task_root_span_never_changes_controller_console_output() {
+        for format in [LogFormat::Text, LogFormat::Json] {
+            let without = capture_script(format, false);
+            let with = capture_script(format, true);
+            assert!(without.contains("w outside"), "{without}");
+            assert_eq!(with, without, "{format:?}");
+            assert!(!with.contains("internal"), "{with}");
+            assert!(!with.contains("adc_task"), "{with}");
+        }
     }
 }

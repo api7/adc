@@ -12,6 +12,7 @@ futures = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 percent-encoding = "2"
 tracing = { workspace = true }
+opentelemetry-semantic-conventions = { workspace = true }
 http = { workspace = true }
 bytes = "1"
 serde = { workspace = true }
@@ -20,3 +21,7 @@ serde_json = { workspace = true }
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
 axum = { workspace = true }
+tracing-subscriber = { workspace = true }
+tracing-opentelemetry = { workspace = true }
+opentelemetry = { workspace = true }
+opentelemetry_sdk = { workspace = true, features = ["testing"] }

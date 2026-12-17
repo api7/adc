@@ -60,9 +60,13 @@ fn scratch_dir(name: &str) -> Scratch {
 /// and token passed through the environment the way a deployment would. Any
 /// `ADC_*` variable of the developer is dropped first.
 fn adc(dir: &Path, subcommand: &str, args: &[&str]) -> Output {
+    adc_with_env(dir, subcommand, args, &[])
+}
+
+fn adc_with_env(dir: &Path, subcommand: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_adc"));
     for (key, _) in std::env::vars() {
-        if key.starts_with("ADC_") {
+        if key.starts_with("ADC_") || key.starts_with("OTEL_") || key == "RUST_LOG" {
             command.env_remove(key);
         }
     }
@@ -71,7 +75,8 @@ fn adc(dir: &Path, subcommand: &str, args: &[&str]) -> Output {
         .args(args)
         .current_dir(dir)
         .env("ADC_SERVER", server())
-        .env("ADC_TOKEN", TOKEN);
+        .env("ADC_TOKEN", TOKEN)
+        .envs(env.iter().copied());
     command.output().expect("failed to run the adc binary")
 }
 
@@ -391,4 +396,122 @@ fn validate_rejects_a_plugin_with_an_invalid_configuration() {
 
     assert_eq!(output.status.code(), Some(1), "{}{}", stdout(&output), stderr(&output));
     assert!(stderr(&output).contains("configuration validation failed"), "{}", stderr(&output));
+}
+
+/// Runs `sync` with trace export to a file and returns the exported spans.
+fn traced_sync(dir: &Path, file: &str, label: &str) -> (Output, Vec<serde_json::Value>) {
+    let trace = dir.join("trace.jsonl");
+    let endpoint = format!("file://{}", trace.display());
+    let output = adc_with_env(
+        dir,
+        "sync",
+        &["-f", file, "--label-selector", label, "--verbose", "2"],
+        &[("OTEL_EXPORTER_OTLP_ENDPOINT", &endpoint)],
+    );
+    let mut spans = Vec::new();
+    for line in std::fs::read_to_string(&trace).unwrap_or_default().lines() {
+        let batch: serde_json::Value = serde_json::from_str(line).unwrap();
+        for resource in batch["resourceSpans"].as_array().unwrap() {
+            for scope in resource["scopeSpans"].as_array().unwrap() {
+                spans.extend(scope["spans"].as_array().unwrap().iter().cloned());
+            }
+        }
+    }
+    (output, spans)
+}
+
+fn span_name(span: &serde_json::Value) -> &str {
+    span["name"].as_str().unwrap()
+}
+
+/// The children of `parent` named `name`.
+fn children<'a>(spans: &'a [serde_json::Value], parent: &serde_json::Value, name: &str) -> Vec<&'a serde_json::Value> {
+    spans
+        .iter()
+        .filter(|span| span_name(span) == name && span["parentSpanId"] == parent["spanId"])
+        .collect()
+}
+
+/// The OTLP status code: 0 unset, 1 ok, 2 error.
+fn status_code(span: &serde_json::Value) -> i64 {
+    span["status"]["code"].as_i64().unwrap_or(0)
+}
+
+fn attribute<'a>(span: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    span["attributes"].as_array()?.iter().find(|attribute| attribute["key"] == key).map(|attribute| &attribute["value"])
+}
+
+#[test]
+#[ignore]
+fn sync_exports_one_trace_with_phases_events_and_requests() {
+    let dir = scratch_dir("trace_ok");
+    let label = "adc-cli-e2e=trace-ok";
+    cleanup(&dir, label);
+    let file = write_file(&dir, "adc.yaml", &config("cli-e2e-trace-ok"));
+
+    let (output, spans) = traced_sync(&dir, &file, label);
+
+    assert!(output.status.success(), "{}{}", stdout(&output), stderr(&output));
+    let roots: Vec<_> = spans.iter().filter(|span| span["parentSpanId"].as_str().is_none_or(str::is_empty)).collect();
+    assert_eq!(roots.len(), 1, "{spans:?}");
+    let root = roots[0];
+    assert_eq!(span_name(root), "adc sync");
+    assert_eq!(status_code(root), 0);
+    let trace_id = &root["traceId"];
+    assert!(spans.iter().all(|span| &span["traceId"] == trace_id), "one trace only");
+
+    for phase in ["adc load", "adc dump", "adc diff", "adc sync"] {
+        assert_eq!(children(&spans, root, phase).len(), 1, "phase {phase}");
+    }
+    let dump = children(&spans, root, "adc dump")[0];
+    let reads = children(&spans, dump, "GET");
+    assert!(!reads.is_empty(), "the dump reads the gateway");
+    assert!(reads.iter().any(|read| attribute(read, "adc.resource.collection").is_some_and(|value| value["stringValue"] == "services")));
+
+    let push = children(&spans, root, "adc sync")[0];
+    let events = children(&spans, push, "Create service");
+    assert_eq!(events.len(), 1, "{spans:?}");
+    assert!(attribute(events[0], "adc.resource.name").is_some_and(|value| value["stringValue"] == "cli-e2e-trace-ok"));
+    let writes = children(&spans, events[0], "PUT");
+    // A service with an inline upstream is written in more than one request.
+    assert!(!writes.is_empty());
+    for write in writes {
+        assert_eq!(attribute(write, "http.response.status_code").unwrap()["intValue"], "201");
+        assert_eq!(status_code(write), 0);
+    }
+
+    cleanup(&dir, label);
+}
+
+#[test]
+#[ignore]
+fn a_failed_sync_marks_its_root_phase_event_and_request_as_errors() {
+    let dir = scratch_dir("trace_failed");
+    let label = "adc-cli-e2e=trace-failed";
+    cleanup(&dir, label);
+    let bad = config("cli-e2e-trace-failed").replace(
+        "    routes:\n",
+        "    routes:\n      - name: bad-plugin\n        uris:\n          - /bad\n        plugins:\n          limit-count:\n            count: not-a-number\n",
+    );
+    let file = write_file(&dir, "adc.yaml", &bad);
+
+    let (output, spans) = traced_sync(&dir, &file, label);
+
+    assert_eq!(output.status.code(), Some(1), "{}{}", stdout(&output), stderr(&output));
+    let root = spans.iter().find(|span| span_name(span) == "adc sync" && span["parentSpanId"].as_str().is_none_or(str::is_empty)).unwrap();
+    assert_eq!(status_code(root), 2);
+    let push = children(&spans, root, "adc sync")[0];
+    assert_eq!(status_code(push), 2);
+    let failed: Vec<_> = spans
+        .iter()
+        .filter(|span| span_name(span) == "PUT" && attribute(span, "http.response.status_code").is_some_and(|value| value["intValue"] == "400"))
+        .collect();
+    assert!(!failed.is_empty(), "the gateway rejects the plugin: {spans:?}");
+    for request in failed {
+        assert_eq!(status_code(request), 2);
+        let event = spans.iter().find(|span| span["spanId"] == request["parentSpanId"]).unwrap();
+        assert_eq!(status_code(event), 2);
+    }
+
+    cleanup(&dir, label);
 }

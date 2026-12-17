@@ -12,6 +12,7 @@ use kube::api::{Patch, PatchParams};
 use kube::runtime::events::{Recorder, Reporter};
 use kube::{Api, Client, ResourceExt};
 use tokio::sync::Notify;
+use tracing::Instrument;
 
 use crate::args::RunArgs;
 use crate::backends::BackendProblem;
@@ -118,6 +119,14 @@ struct GroupResult {
     ingress: Vec<IngressReport>,
 }
 
+/// Why a group is being synced: `force` pushes even an unchanged
+/// configuration, `reason` says what woke the pass.
+#[derive(Clone, Copy)]
+struct Trigger {
+    force: bool,
+    reason: &'static str,
+}
+
 /// Merges and pushes the configs of one backend. An `Err` is a failure that
 /// no single resource is to blame for.
 async fn sync_group(
@@ -126,7 +135,7 @@ async fn sync_group(
     crs: &[Arc<ADCConfig>],
     ingress: &[IngressInput],
     state: &mut PassState,
-    force: bool,
+    trigger: Trigger,
     now: &Time,
 ) -> Result<GroupResult, BackendError> {
     let mut inputs: Vec<_> = crs.iter().map(|cr| (cr_ref(cr), merge::parse(&cr.spec, &target.labels))).collect();
@@ -191,12 +200,30 @@ async fn sync_group(
     } else {
         let hash = digest(&merged.merged);
         let marker = (hash, fingerprint(&held));
-        if !force && state.last_synced.as_ref() == Some(&marker) {
+        if !trigger.force && state.last_synced.as_ref() == Some(&marker) {
             tracing::debug!("the merged configuration is unchanged, nothing to push");
             Some(Outcome::Synced { quarantine: held })
         } else {
-            let outcome =
-                run_pass(target.backend.as_ref(), target.kind, &merged.merged, &target.selector, held).await?;
+            let task = tracing::info_span!(
+                adc_sdk::ADC_TASK_SPAN_NAME,
+                adc.task = "sync",
+                adc.mode = "controller",
+                adc.backend.namespace = %key.namespace,
+                adc.backend.name = %key.backend,
+                adc.reason = trigger.reason,
+                otel.name = "adc sync",
+                otel.status_code = tracing::field::Empty,
+                otel.status_description = tracing::field::Empty,
+            );
+            let outcome = run_pass(target.backend.as_ref(), target.kind, &merged.merged, &target.selector, held)
+                .instrument(task.clone())
+                .await;
+            match &outcome {
+                Err(error) => adc_backend_core::record_failure(&task, &error.to_string()),
+                Ok(Outcome::Rejected { message, .. }) => adc_backend_core::record_failure(&task, message),
+                Ok(_) => {}
+            }
+            let outcome = outcome?;
             state.last_synced = match &outcome {
                 Outcome::Synced { quarantine } | Outcome::Skipped { quarantine } => Some((marker.0, fingerprint(quarantine))),
                 Outcome::Rejected { .. } => None,
@@ -211,7 +238,7 @@ async fn sync_group(
                 backend = %format!("{}/{}", key.namespace, key.backend),
                 outcome = name,
                 quarantined = held,
-                forced = force,
+                forced = trigger.force,
                 "sync pass finished"
             );
             Some(outcome)
@@ -295,7 +322,8 @@ fn ready_status(status: Option<&ADCBackendStatus>) -> Option<&str> {
 
 /// One full reconciliation over every CR and every backend. `force` pushes
 /// even when a group's merged configuration is the same as the last push,
-/// which catches drift on the gateway.
+/// which catches drift on the gateway. `reason` says what woke the pass and
+/// is recorded on the root span of every push it makes.
 pub async fn pass(
     ctx: &Ctx,
     crs: Vec<Arc<ADCConfig>>,
@@ -303,6 +331,7 @@ pub async fn pass(
     snapshot: &Snapshot,
     states: &mut BTreeMap<GroupKey, PassState>,
     force: &Force,
+    reason: &'static str,
 ) -> Result<PassReport, BackendError> {
     let now = Time(k8s_openapi::jiff::Timestamp::now());
 
@@ -387,7 +416,7 @@ pub async fn pass(
             None => continue,
         };
         let state = states.entry(key.clone()).or_default();
-        match sync_group(key, target, members, inputs, state, force.applies(key), &now).await {
+        match sync_group(key, target, members, inputs, state, Trigger { force: force.applies(key), reason }, &now).await {
             Ok(result) => {
                 pushed |= result.pushed;
                 statuses.extend(result.statuses);
@@ -562,7 +591,7 @@ pub async fn run(args: RunArgs) -> Result<(), ControllerError> {
 
         let snapshot = ingress_stores.snapshot();
         let result = tokio::select! {
-            result = pass(&ctx, config_store.state(), backend_store.state(), &snapshot, &mut states, &force) => Some(result),
+            result = pass(&ctx, config_store.state(), backend_store.state(), &snapshot, &mut states, &force, reason) => Some(result),
             _ = fence.wait_for_loss() => None,
         };
         let Some(result) = result else {
@@ -686,6 +715,7 @@ mod tests {
     type States = BTreeMap<GroupKey, PassState>;
 
     fn test_ctx(targets: Arc<ScriptedTargets>) -> Ctx {
+        crate::testing::ensure_global_subscriber();
         Ctx { targets, ingress_controller: crate::ingress::DEFAULT_CONTROLLER_NAME.into() }
     }
 
@@ -720,7 +750,7 @@ mod tests {
     }
 
     async fn run_b(ctx: &Ctx, crs: &[ADCConfig], states: &mut States, force: Force) -> PassReport {
-        pass(ctx, arcs(crs), vec![be("b")], &Snapshot::empty(), states, &force).await.unwrap()
+        pass(ctx, arcs(crs), vec![be("b")], &Snapshot::empty(), states, &force, "test").await.unwrap()
     }
 
     fn status_of<'a>(report: &'a PassReport, name: &str) -> &'a crate::crd::ADCConfigStatus {
@@ -890,11 +920,111 @@ mod tests {
         assert!(report.statuses.iter().all(|(_, s)| s.quarantined.is_empty()));
     }
 
+    /// The fields of every task root span created while it is installed.
+    #[derive(Clone, Default)]
+    struct RootSpans(Arc<std::sync::Mutex<Vec<HashMap<String, String>>>>, Arc<std::sync::Mutex<HashMap<u64, usize>>>);
+
+    struct Fields<'a>(&'a mut HashMap<String, String>);
+    impl tracing::field::Visit for Fields<'_> {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.entry(field.name().to_string()).or_insert_with(|| format!("{value:?}"));
+        }
+    }
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RootSpans {
+        fn on_new_span(&self, attrs: &tracing::span::Attributes<'_>, id: &tracing::span::Id, _ctx: tracing_subscriber::layer::Context<'_, S>) {
+            if attrs.metadata().name() == adc_sdk::ADC_TASK_SPAN_NAME {
+                let mut fields = HashMap::new();
+                attrs.record(&mut Fields(&mut fields));
+                let mut roots = self.0.lock().unwrap();
+                self.1.lock().unwrap().insert(id.into_u64(), roots.len());
+                roots.push(fields);
+            }
+        }
+
+        fn on_record(&self, id: &tracing::span::Id, values: &tracing::span::Record<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
+            if let Some(index) = self.1.lock().unwrap().get(&id.into_u64()).copied() {
+                values.record(&mut Fields(&mut self.0.lock().unwrap()[index]));
+            }
+        }
+    }
+
+    fn capture_roots() -> (RootSpans, tracing::subscriber::DefaultGuard) {
+        use tracing_subscriber::layer::SubscriberExt;
+        crate::testing::ensure_global_subscriber();
+        let roots = RootSpans::default();
+        let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(roots.clone()));
+        (roots, guard)
+    }
+
+    #[tokio::test]
+    async fn a_push_makes_one_root_span_per_group() {
+        let (ctx, _gateways) = world(&["a", "b"]);
+        let crs = [make_ref("c1", 1, &service_yaml(&["x"]), Some("a")), make_ref("c2", 2, &service_yaml(&["y"]), Some("b"))];
+        let (roots, _guard) = capture_roots();
+
+        pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut States::new(), &Force::None, "pending change").await.unwrap();
+
+        let mut backends: Vec<_> = roots.0.lock().unwrap().iter().map(|fields| fields["adc.backend.name"].clone()).collect();
+        backends.sort();
+        assert_eq!(backends, ["a", "b"]);
+        for fields in roots.0.lock().unwrap().iter() {
+            assert_eq!(fields["adc.task"], "sync");
+            assert_eq!(fields["adc.mode"], "controller");
+            assert_eq!(fields["otel.name"], "adc sync");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rejected_push_marks_its_root_span_as_an_error() {
+        let (backend, ctx) = setup(Scripted::new(), BackendType::Apisix);
+        *backend.dump_error.lock().unwrap() = Some("gateway down".into());
+        let snapshot = cluster(vec![web_ingress("web", "ours", 1)], &["10.0.0.1"]);
+        let (roots, _guard) = capture_roots();
+
+        run_with(&ctx, &[], &snapshot, &mut States::new(), Force::None).await;
+
+        let roots = roots.0.lock().unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0]["otel.status_code"], "ERROR");
+        assert!(roots[0]["otel.status_description"].contains("gateway down"), "{:?}", roots[0]);
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_pass_makes_no_root_span() {
+        let (_backend, ctx) = setup(Scripted::new(), BackendType::Apisix);
+        let snapshot = cluster(vec![web_ingress("web", "ours", 1)], &["10.0.0.1"]);
+        let mut states = States::new();
+        run_with(&ctx, &[], &snapshot, &mut states, Force::None).await;
+        let (roots, _guard) = capture_roots();
+
+        run_with(&ctx, &[], &snapshot, &mut states, Force::None).await;
+
+        assert!(roots.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_root_span_carries_the_reason_the_pass_started() {
+        let (_backend, ctx) = setup(Scripted::new(), BackendType::Apisix);
+        let (roots, _guard) = capture_roots();
+        let cr = make("c1", 1, &service_yaml(&["x"]));
+
+        pass(&ctx, arcs(&[cr]), vec![be("b")], &Snapshot::empty(), &mut States::new(), &Force::All, "periodic resync").await.unwrap();
+
+        let roots = roots.0.lock().unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0]["adc.reason"], "periodic resync");
+        assert_eq!(roots[0]["adc.backend.namespace"], "ns");
+    }
+
     #[tokio::test]
     async fn each_group_is_synced_to_its_own_backend() {
         let (ctx, gateways) = world(&["a", "b"]);
         let crs = [make_ref("c1", 1, &service_yaml(&["x"]), Some("a")), make_ref("c2", 2, &service_yaml(&["y"]), Some("b"))];
-        let report = pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut States::new(), &Force::None).await.unwrap();
+        let report = pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut States::new(), &Force::None, "test").await.unwrap();
         assert_eq!(gateways[0].pushed_names(), vec![vec!["x".to_string()]]);
         assert_eq!(gateways[1].pushed_names(), vec![vec!["y".to_string()]]);
         assert!(report.failed.is_empty());
@@ -912,9 +1042,9 @@ mod tests {
         let crs = [make_ref("c", 1, &service_yaml(&["x"]), Some("a"))];
         let mut states = States::new();
         targets.add("a", first.clone(), BackendType::Apisix);
-        pass(&ctx, arcs(&crs), vec![be("a")], &Snapshot::empty(), &mut states, &Force::None).await.unwrap();
+        pass(&ctx, arcs(&crs), vec![be("a")], &Snapshot::empty(), &mut states, &Force::None, "test").await.unwrap();
         targets.add("a", second.clone(), BackendType::Apisix);
-        pass(&ctx, arcs(&crs), vec![be("a")], &Snapshot::empty(), &mut states, &Force::None).await.unwrap();
+        pass(&ctx, arcs(&crs), vec![be("a")], &Snapshot::empty(), &mut states, &Force::None, "test").await.unwrap();
         assert_eq!(first.pushed_names().len(), 1);
         assert_eq!(second.pushed_names(), vec![vec!["x".to_string()]]);
     }
@@ -924,7 +1054,7 @@ mod tests {
         let (ctx, gateways) = world(&["a", "b"]);
         *gateways[0].dump_error.lock().unwrap() = Some("connection refused".into());
         let crs = [make_ref("c1", 1, &service_yaml(&["x"]), Some("a")), make_ref("c2", 2, &service_yaml(&["y"]), Some("b"))];
-        let report = pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut States::new(), &Force::None).await.unwrap();
+        let report = pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut States::new(), &Force::None, "test").await.unwrap();
         assert_eq!(report.failed, HashSet::from([key("a")]));
         assert_eq!(report.rejected.len(), 1);
         assert_eq!(gateways[1].pushed_names(), vec![vec!["y".to_string()]]);
@@ -936,9 +1066,9 @@ mod tests {
         let (ctx, gateways) = world(&["a", "b"]);
         let crs = [make_ref("c1", 1, &service_yaml(&["x"]), Some("a")), make_ref("c2", 2, &service_yaml(&["y"]), Some("b"))];
         let mut states = States::new();
-        pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &Force::All).await.unwrap();
+        pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &Force::All, "test").await.unwrap();
         let retry = Force::Groups(HashSet::from([key("a")]));
-        pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &retry).await.unwrap();
+        pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &retry, "test").await.unwrap();
         assert_eq!(gateways[0].pushed.lock().unwrap().len(), 2);
         assert_eq!(gateways[1].pushed.lock().unwrap().len(), 1);
     }
@@ -947,7 +1077,7 @@ mod tests {
     async fn a_config_without_a_reference_is_never_pushed_and_says_why() {
         let (ctx, gateways) = world(&["a"]);
         let crs = [make_ref("c", 1, &service_yaml(&["x"]), None)];
-        let report = pass(&ctx, arcs(&crs), vec![be("a")], &Snapshot::empty(), &mut States::new(), &Force::All).await.unwrap();
+        let report = pass(&ctx, arcs(&crs), vec![be("a")], &Snapshot::empty(), &mut States::new(), &Force::All, "test").await.unwrap();
         assert!(gateways[0].pushed.lock().unwrap().is_empty());
         let status = status_of(&report, "c");
         assert_eq!(reason(status, "ResolvedRefs"), "NoBackendRef");
@@ -959,7 +1089,7 @@ mod tests {
     async fn a_deleted_backend_leaves_the_gateway_alone_and_reports_not_found() {
         let (ctx, gateways) = world(&["gone"]);
         let crs = [make_ref("c", 1, &service_yaml(&["x"]), Some("gone"))];
-        let report = pass(&ctx, arcs(&crs), vec![], &Snapshot::empty(), &mut States::new(), &Force::All).await.unwrap();
+        let report = pass(&ctx, arcs(&crs), vec![], &Snapshot::empty(), &mut States::new(), &Force::All, "test").await.unwrap();
         assert!(gateways[0].pushed.lock().unwrap().is_empty());
         assert!(gateways[0].validated.lock().unwrap().is_empty());
         assert_eq!(reason(status_of(&report, "c"), "ResolvedRefs"), "BackendNotFound");
@@ -974,7 +1104,7 @@ mod tests {
         let gateways = [gateway];
         let ctx = test_ctx(targets);
         let crs = [make_ref("c", 1, &service_yaml(&["x"]), Some("a"))];
-        let report = pass(&ctx, arcs(&crs), vec![be("a")], &Snapshot::empty(), &mut States::new(), &Force::All).await.unwrap();
+        let report = pass(&ctx, arcs(&crs), vec![be("a")], &Snapshot::empty(), &mut States::new(), &Force::All, "test").await.unwrap();
         assert!(gateways[0].pushed.lock().unwrap().is_empty());
         let status = status_of(&report, "c");
         assert_eq!(reason(status, "ResolvedRefs"), "BackendNotReady");
@@ -997,14 +1127,14 @@ mod tests {
         let yaml = service_yaml(&["good", "bad"]);
         let mut cr = make_ref("c", 1, &yaml, Some("a"));
         let mut states = States::new();
-        let first = pass(&ctx, arcs(std::slice::from_ref(&cr)), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &Force::None).await.unwrap();
+        let first = pass(&ctx, arcs(std::slice::from_ref(&cr)), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &Force::None, "test").await.unwrap();
         let status = status_of(&first, "c").clone();
         assert_eq!(status.quarantined.len(), 1);
         assert_eq!(status.backend_ref.as_deref(), Some("a"));
 
         cr.status = Some(status);
         cr.spec.backend_ref = Some(BackendRef { name: "b".into() });
-        let second = pass(&ctx, arcs(&[cr]), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &Force::None).await.unwrap();
+        let second = pass(&ctx, arcs(&[cr]), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &Force::None, "test").await.unwrap();
         assert!(b.pushed_names().concat().contains(&"bad".to_string()), "the new backend must get every resource");
         assert!(status_of(&second, "c").quarantined.is_empty());
     }
@@ -1023,7 +1153,7 @@ mod tests {
         let (ctx, gateways) = world(&["a", "b"]);
         *gateways[0].remote.lock().unwrap() = remote_of(&service_yaml(&["x", "y"]), "a");
         let crs = [make_ref("moved", 1, &service_yaml(&["x"]), Some("b")), make_ref("stays", 2, &service_yaml(&["y"]), Some("a"))];
-        pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut States::new(), &Force::All).await.unwrap();
+        pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut States::new(), &Force::All, "test").await.unwrap();
         let events: Vec<_> = gateways[0].pushed.lock().unwrap().concat();
         assert!(
             events.iter().any(|e| e.resource_name == "x" && e.event_type() == EventType::Delete),
@@ -1042,7 +1172,7 @@ mod tests {
         targets.add("b", gateway.clone(), BackendType::Apisix);
         let ctx = test_ctx(targets);
         let crs = [make_ref("owner", 1, &service_yaml(&["x"]), Some("a")), make_ref("c", 2, &service_yaml(&["x"]), Some("b"))];
-        let report = pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut States::new(), &Force::All).await.unwrap();
+        let report = pass(&ctx, arcs(&crs), vec![be("a"), be("b")], &Snapshot::empty(), &mut States::new(), &Force::All, "test").await.unwrap();
         assert!(gateway.pushed.lock().unwrap().is_empty(), "nothing may be pushed over the other backend's resource");
         assert_eq!(status_of(&report, "c").quarantined.len(), 1);
     }
@@ -1052,9 +1182,9 @@ mod tests {
         let (ctx, _gateways) = world(&["a", "b"]);
         let both = [make_ref("c1", 1, &service_yaml(&["x"]), Some("a")), make_ref("c2", 2, &service_yaml(&["y"]), Some("b"))];
         let mut states = States::new();
-        pass(&ctx, arcs(&both), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &Force::None).await.unwrap();
+        pass(&ctx, arcs(&both), vec![be("a"), be("b")], &Snapshot::empty(), &mut states, &Force::None, "test").await.unwrap();
         assert_eq!(states.keys().cloned().collect::<Vec<_>>(), vec![key("a"), key("b")]);
-        pass(&ctx, arcs(&both[..1]), vec![be("a")], &Snapshot::empty(), &mut states, &Force::None).await.unwrap();
+        pass(&ctx, arcs(&both[..1]), vec![be("a")], &Snapshot::empty(), &mut states, &Force::None, "test").await.unwrap();
         assert_eq!(states.keys().cloned().collect::<Vec<_>>(), vec![key("a")]);
     }
 
@@ -1069,7 +1199,7 @@ mod tests {
     }
 
     async fn run_with(ctx: &Ctx, crs: &[ADCConfig], snapshot: &Snapshot, states: &mut States, force: Force) -> PassReport {
-        pass(ctx, arcs(crs), vec![be("b")], snapshot, states, &force).await.unwrap()
+        pass(ctx, arcs(crs), vec![be("b")], snapshot, states, &force, "test").await.unwrap()
     }
 
     fn deleted(backend: &Scripted, name: &str) -> bool {

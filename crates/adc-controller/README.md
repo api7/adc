@@ -277,6 +277,8 @@ The fencing is best effort. The crate does not report a failed renewal, so a lea
 
 For example `RUST_LOG=warn,adc_controller=debug` raises only the controller. Resource ids and error messages are logged, the gateway token never is.
 
+The controller can also export traces, one per push to a gateway, with the pass's trigger recorded as `adc.reason`. A pass that pushes nothing makes no trace. The variables and the exact layout are in [Trace export](../adc-cli/src/telemetry/README.md#what-one-trace-is). At `RUST_LOG=debug` the exported gateway requests include their bodies, and each synced resource its whole configuration, without redaction. ADC does not redact or filter this data, so the user is responsible for keeping it from leaking. Treat such traces as secrets, or keep debug off.
+
 ## Testing
 
 ```
