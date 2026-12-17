@@ -7,7 +7,7 @@
 
 use adc_backend_core::{
     HttpClient, Method, RequestBuilder, ResourceFilter, concurrent_map_until_err,
-    encode_path_segment, fetch_span, in_fetch,
+    encode_path_segment, in_fetch, in_fetch_sync,
 };
 use adc_sdk::BackendError;
 use adc_sdk::ResourceType;
@@ -212,49 +212,49 @@ impl Fetcher {
         )?;
 
         // The rest runs in memory only, no request is made.
-        let _resolve = fetch_span("Resolve references").entered();
+        in_fetch_sync("Resolve references", || {
+            let services = services
+                .into_iter()
+                .map(|mut service| {
+                    let routes = service.routes.take();
+                    let stream_routes = service.stream_routes.take();
+                    let mut service: adc::Service =
+                        service.try_into().map_err(BackendError::Serialization)?;
+                    if let Some(routes) = routes {
+                        let routes = routes
+                            .into_iter()
+                            .map(adc::Route::try_from)
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(BackendError::Serialization)?;
+                        service.routes = Some(adc::ServiceRoutes::Http { routes });
+                    } else if let Some(stream_routes) = stream_routes {
+                        let stream_routes = stream_routes
+                            .into_iter()
+                            .map(adc::StreamRoute::from)
+                            .collect();
+                        service.routes = Some(adc::ServiceRoutes::Stream { stream_routes });
+                    }
+                    Ok(service)
+                })
+                .collect::<Result<Vec<_>, BackendError>>()?;
 
-        let services = services
-            .into_iter()
-            .map(|mut service| {
-                let routes = service.routes.take();
-                let stream_routes = service.stream_routes.take();
-                let mut service: adc::Service =
-                    service.try_into().map_err(BackendError::Serialization)?;
-                if let Some(routes) = routes {
-                    let routes = routes
-                        .into_iter()
-                        .map(adc::Route::try_from)
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(BackendError::Serialization)?;
-                    service.routes = Some(adc::ServiceRoutes::Http { routes });
-                } else if let Some(stream_routes) = stream_routes {
-                    let stream_routes = stream_routes
-                        .into_iter()
-                        .map(adc::StreamRoute::from)
-                        .collect();
-                    service.routes = Some(adc::ServiceRoutes::Stream { stream_routes });
-                }
-                Ok(service)
+            let mut merged_global_rules = adc::Plugins::new();
+            for rule in global_rules {
+                merged_global_rules.extend(rule.plugins);
+            }
+
+            Ok(Configuration {
+                services: (!services.is_empty()).then_some(services),
+                ssls: (!ssls.is_empty()).then(|| ssls.into_iter().map(adc::SSL::from).collect()),
+                consumers: (!consumers.is_empty())
+                    .then(|| consumers.into_iter().map(Into::into).collect()),
+                // Not fetched: this crate has no notion of consumer groups yet,
+                // the same gap noted in `adc_backend_apisix::fetcher`'s own doc
+                // comment.
+                consumer_groups: None,
+                global_rules: (!merged_global_rules.is_empty()).then_some(merged_global_rules),
+                plugin_metadata: (!plugin_metadata.is_empty()).then_some(plugin_metadata),
             })
-            .collect::<Result<Vec<_>, BackendError>>()?;
-
-        let mut merged_global_rules = adc::Plugins::new();
-        for rule in global_rules {
-            merged_global_rules.extend(rule.plugins);
-        }
-
-        Ok(Configuration {
-            services: (!services.is_empty()).then_some(services),
-            ssls: (!ssls.is_empty()).then(|| ssls.into_iter().map(adc::SSL::from).collect()),
-            consumers: (!consumers.is_empty())
-                .then(|| consumers.into_iter().map(Into::into).collect()),
-            // Not fetched: this crate has no notion of consumer groups yet,
-            // the same gap noted in `adc_backend_apisix::fetcher`'s own doc
-            // comment.
-            consumer_groups: None,
-            global_rules: (!merged_global_rules.is_empty()).then_some(merged_global_rules),
-            plugin_metadata: (!plugin_metadata.is_empty()).then_some(plugin_metadata),
         })
     }
 }

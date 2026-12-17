@@ -36,6 +36,20 @@ pub async fn in_fetch<T, E: Display>(
     result
 }
 
+/// Like [`in_fetch`] for work that makes no request and never awaits, such as
+/// assembling fetched data in memory.
+pub fn in_fetch_sync<T, E: Display>(
+    title: impl AsRef<str>,
+    work: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    let span = fetch_span(title.as_ref());
+    let result = span.in_scope(work);
+    if let Err(error) = &result {
+        record_failure(&span, &error.to_string());
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use opentelemetry::trace::{Status, TracerProvider as _};
@@ -66,6 +80,25 @@ mod tests {
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0].name, "Fetch services");
         assert_eq!(spans[0].status, Status::Unset);
+    }
+
+    #[test]
+    fn a_synchronous_group_is_named_by_its_title_and_returns_the_value() {
+        let spans = exported(async {
+            let value = in_fetch_sync("Resolve references", || Ok::<_, String>(7)).unwrap();
+            assert_eq!(value, 7);
+        });
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].name, "Resolve references");
+        assert_eq!(spans[0].status, Status::Unset);
+    }
+
+    #[test]
+    fn a_failed_synchronous_group_is_exported_with_an_error_status() {
+        let spans = exported(async {
+            assert!(in_fetch_sync("Resolve references", || Err::<(), _>("bad route")).is_err());
+        });
+        assert_eq!(spans[0].status, Status::Error { description: "bad route".into() });
     }
 
     #[test]
