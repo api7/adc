@@ -1,4 +1,4 @@
-use adc_backend_core::{HttpClient, Method, ResourceFilter};
+use adc_backend_core::{HttpClient, Method, ResourceFilter, in_fetch};
 use adc_sdk::resources::Configuration;
 use adc_sdk::{
     BackendError, BackendMetadata, BackendSyncOptions, BackendSyncResult, BackendValidateResult,
@@ -42,18 +42,20 @@ impl Backend {
     async fn resolved_version(&self) -> Result<Version, BackendError> {
         let version = self
             .version
-            .get_or_try_init(|| async {
-                let request = self.client.request(Method::GET, PROBE_PATH)?;
-                let response = self.client.send(request).await?;
+            .get_or_try_init(|| {
+                in_fetch("Detect gateway version", async {
+                    let request = self.client.request(Method::GET, PROBE_PATH)?;
+                    let response = self.client.send(request).await?;
 
-                let header = response
-                    .headers()
-                    .get("server")
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.strip_prefix("APISIX/"));
-                Ok::<_, BackendError>(match header.map(Version::parse) {
-                    Some(Ok(version)) => version,
-                    _ => Version::new(999, 999, 999),
+                    let header = response
+                        .headers()
+                        .get("server")
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.strip_prefix("APISIX/"));
+                    Ok::<_, BackendError>(match header.map(Version::parse) {
+                        Some(Ok(version)) => version,
+                        _ => Version::new(999, 999, 999),
+                    })
                 })
             })
             .await?;

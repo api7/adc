@@ -470,6 +470,10 @@ fn sync_exports_one_trace_with_phases_events_and_requests() {
     assert_eq!(reads.len(), 1, "one list request for the services");
     assert!(attribute(reads[0], "adc.resource.collection").is_some_and(|value| value["stringValue"] == "services"));
     assert_eq!(children(&spans, dump, "Resolve references").len(), 1);
+    assert!(children(&spans, dump, "GET").is_empty(), "every dump request sits in a group");
+    let version = children(&spans, dump, "Detect gateway version");
+    assert_eq!(version.len(), 1, "{spans:?}");
+    assert_eq!(children(&spans, version[0], "GET").len(), 1);
 
     let push = children(&spans, root, "adc sync")[0];
     let events = children(&spans, push, "Create service \"cli-e2e-trace-ok\"");
