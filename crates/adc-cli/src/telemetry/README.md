@@ -27,7 +27,13 @@ Every trace starts at a task root span named `adc <task>`, created from `ADC_TAS
 adc sync
   adc load                 read and merge the local files (CLI and server only)
   adc dump                 fetch the gateway configuration
-    http_request GET ...
+    Fetch services         one group per resource type, see below
+      http_request GET ...
+    Fetch consumers
+      http_request GET ...
+      Fetch credentials of consumer "alice"
+        http_request GET ...
+    Resolve references     assembly in memory, no request
   adc diff                 compare local and remote
   adc sync                 push the events
     sync_event Create service "demo-svc"
@@ -35,6 +41,8 @@ adc sync
 ```
 
 In `adc sync` and `adc diff`, `adc load` and `adc dump` run at the same time, so their spans overlap and both end before `adc diff` starts. If `adc load` fails, the pending `adc dump` is cancelled and its requests end without a status. The console still reports the two steps one after the other.
+
+The dump has no spans of its own beyond its groups, so a reader sees what each request is for without opening it. Each `Fetch <collection>` group holds the requests that read one resource type, and a read that depends on an earlier answer gets its own group under the group that made it necessary: the credentials of each consumer (APISIX 3.11.0 and later, and API7), or the upstreams and routes of each service (API7, titled `Fetch service "<name>"`). Groups of different resource types and different consumers run concurrently, so they overlap. `Resolve references` covers the work after the reads, such as nesting routes and upstreams under their service. The standalone backend has `Probe servers` and `Fetch configuration`. Group spans carry no attributes besides a failure status, and the console never shows them.
 
 The controller has `adc dump`, `adc diff` and `adc sync` under each push, one set per round. A request span exists only when a layer wants debug spans, so `http_request` is exported at `--verbose 2` or `RUST_LOG=...debug` and is absent at the default `--verbose 1`.
 
@@ -57,6 +65,7 @@ Spans follow the OpenTelemetry semantic conventions wherever one exists, and the
 | Task root, CLI and controller | `adc <task>` | internal | `adc.task`, `adc.mode`, and for the controller `adc.backend.namespace`, `adc.backend.name`, `adc.reason` |
 | Task root, ingress-server | `{method} {route}`, such as `PUT /sync` | server | `http.request.method`, `http.route`, `http.response.status_code`, `error.type` on a 5xx, plus `adc.task` and `adc.mode` |
 | Phase | `adc <phase>` | internal | `adc.phase` |
+| Fetch group | `Fetch <collection>`, `Fetch credentials of consumer "<name>"`, `Fetch service "<name>"`, `Resolve references`, `Probe servers` or `Fetch configuration` | internal | none |
 | `sync_event` | `{event type} {resource type} "{resource name}"`, such as `Create route "orders-list"`, the same text the console prints | internal | `adc.resource.type`, `adc.resource.name`, `adc.event.type`, `adc.cascaded_by` for a child removed with its parent |
 | `http_request` | `{method}`, such as `PUT` | client | `http.request.method`, `url.full` with credentials redacted, `server.address`, `server.port`, `network.protocol.version`, `http.response.status_code`, `error.type`, plus the `adc.*` data below |
 
