@@ -523,8 +523,8 @@ fn request_body(
         }
         ResourceType::ConsumerGroup => {
             let group: adc::ConsumerGroup = deserialize_event_value(new_value)?;
-            let (mut wire, _consumers) = transformer::transform_consumer_group(group);
-            // `transform_consumer_group` derives its id from the group's
+            let mut wire = transformer::transform_consumer_group(group);
+            // `transform_consumer_group` may derive its id from the group's
             // name, but `main_path` builds the request URL from
             // `event.resource_id` — APISIX rejects a PUT whose body id
             // doesn't match the URL, so they must match exactly, including

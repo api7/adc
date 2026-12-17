@@ -7,8 +7,8 @@ use serde_json::{Map, Value};
 const TOP_LEVEL: &[&str] = &["services", "ssls", "consumers", "consumer_groups"];
 
 /// Merges `labels` into the `labels` of every top-level resource and of the
-/// routes, stream routes and consumers nested under them. `labels` wins on
-/// a key conflict.
+/// routes and stream routes nested under services. `labels` wins on a key
+/// conflict. Consumer-group membership is flat (`consumers[].group_id`).
 pub fn stamp(config: &mut Value, labels: &HashMap<String, String>) {
     if labels.is_empty() {
         return;
@@ -20,7 +20,6 @@ pub fn stamp(config: &mut Value, labels: &HashMap<String, String>) {
             set(item, labels);
             let nested: &[&str] = match *key {
                 "services" => &["routes", "stream_routes"],
-                "consumer_groups" => &["consumers"],
                 _ => &[],
             };
             for nested_key in nested {

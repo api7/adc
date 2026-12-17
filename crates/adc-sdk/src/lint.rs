@@ -23,6 +23,7 @@
 use std::sync::LazyLock;
 
 use crate::resources::{Configuration, Consumer, Service, StreamRoute, Upstream};
+use crate::utils::generate_id;
 use crate::value_diff::{DiffPath, PathSegment, format_path};
 
 static SCHEMA_VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
@@ -113,21 +114,31 @@ fn check_cross_field_rules(config: &Configuration, issues: &mut Vec<LintIssue>) 
     for (i, service) in config.services.iter().flatten().enumerate() {
         check_service(service, &push_index(&push_key(&[], "services"), i), issues);
     }
+    // Resolved group identity: explicit `id`, else `generate_id(name)` — the
+    // same rule the APISIX backend uses when writing a consumer group.
+    let known_group_ids: Vec<String> = config
+        .consumer_groups
+        .iter()
+        .flatten()
+        .map(|group| {
+            group
+                .id
+                .clone()
+                .unwrap_or_else(|| generate_id(&group.name))
+        })
+        .collect();
     for (i, consumer) in config.consumers.iter().flatten().enumerate() {
-        check_consumer_credentials(
-            consumer,
-            &push_index(&push_key(&[], "consumers"), i),
-            issues,
-        );
-    }
-    for (i, group) in config.consumer_groups.iter().flatten().enumerate() {
-        let group_path = push_index(&push_key(&[], "consumer_groups"), i);
-        for (j, consumer) in group.consumers.iter().flatten().enumerate() {
-            check_consumer_credentials(
-                consumer,
-                &push_index(&push_key(&group_path, "consumers"), j),
-                issues,
-            );
+        let path = push_index(&push_key(&[], "consumers"), i);
+        check_consumer_credentials(consumer, &path, issues);
+        if let Some(group_id) = &consumer.group_id
+            && !known_group_ids.iter().any(|id| id == group_id)
+        {
+            issues.push(LintIssue {
+                path: push_key(&path, "group_id"),
+                message: format!(
+                    "\"{group_id}\" does not match any consumer_groups entry's id (or generate_id(name) when id is omitted)"
+                ),
+            });
         }
     }
 }
@@ -672,6 +683,7 @@ mod tests {
             username: "u".into(),
             description: None,
             labels: None,
+            group_id: None,
             plugins: None,
             credentials: Some(vec![ConsumerCredential {
                 id: None,
@@ -700,6 +712,7 @@ mod tests {
             username: "u".into(),
             description: None,
             labels: None,
+            group_id: None,
             plugins: None,
             credentials: Some(vec![ConsumerCredential {
                 id: None,
@@ -718,39 +731,53 @@ mod tests {
     }
 
     #[test]
-    fn a_credential_type_violation_nested_inside_a_consumer_group_is_found() {
+    fn a_consumer_group_id_must_match_a_declared_consumer_group() {
         let consumer = Consumer {
             username: "u".into(),
             description: None,
             labels: None,
+            group_id: Some("missing-group".into()),
             plugins: None,
-            credentials: Some(vec![ConsumerCredential {
-                id: None,
-                name: "c".into(),
-                description: None,
-                labels: None,
-                r#type: "bogus".into(),
-                config: Default::default(),
-            }]),
-        };
-        let group = ConsumerGroup {
-            id: None,
-            name: "g".into(),
-            description: None,
-            labels: None,
-            plugins: None,
-            consumers: Some(vec![consumer]),
+            credentials: None,
         };
         let config = Configuration {
-            consumer_groups: Some(vec![group]),
+            consumers: Some(vec![consumer]),
+            consumer_groups: Some(vec![ConsumerGroup {
+                id: Some("engineers".into()),
+                name: "engineers".into(),
+                description: None,
+                labels: None,
+                plugins: None,
+            }]),
             ..empty_config()
         };
         let issues = lint(&config);
         assert_eq!(issues.len(), 1);
-        assert_eq!(
-            format_path(&issues[0].path),
-            "consumer_groups[0].consumers[0].credentials[0].type"
-        );
+        assert_eq!(format_path(&issues[0].path), "consumers[0].group_id");
+    }
+
+    #[test]
+    fn a_consumer_group_id_matching_an_explicit_group_id_is_accepted() {
+        let consumer = Consumer {
+            username: "u".into(),
+            description: None,
+            labels: None,
+            group_id: Some("engineers".into()),
+            plugins: None,
+            credentials: None,
+        };
+        let config = Configuration {
+            consumers: Some(vec![consumer]),
+            consumer_groups: Some(vec![ConsumerGroup {
+                id: Some("engineers".into()),
+                name: "engineers".into(),
+                description: None,
+                labels: None,
+                plugins: None,
+            }]),
+            ..empty_config()
+        };
+        assert_eq!(lint(&config), Vec::new());
     }
 
     #[test]

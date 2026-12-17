@@ -267,13 +267,16 @@ async fn load_local_files(
     }
     let mut configuration: Configuration = serde_json::from_value(merged)
         .map_err(|e| CliError::msg(format!("invalid configuration: {e}")))?;
-    config::filter_resource_types(&mut configuration, include, exclude);
+    // Lint before resource-type filtering so cross-field checks (e.g.
+    // `consumers[].group_id` → `consumer_groups`) still see groups that an
+    // include/exclude filter would otherwise drop from the sync scope.
     if lint {
         let issues = adc_sdk::lint::lint(&configuration);
         if !issues.is_empty() {
             return Err(CliError::msg(format_lint_issues(&issues)));
         }
     }
+    config::filter_resource_types(&mut configuration, include, exclude);
     Ok(configuration)
 }
 
