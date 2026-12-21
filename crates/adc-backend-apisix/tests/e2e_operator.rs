@@ -378,7 +378,7 @@ fn service_with_upstream(id: &str) -> Value {
 #[ignore]
 async fn a_create_that_replaces_an_existing_resource_is_reported_as_an_update() {
     let backend = backend();
-    let id = "e2e-op-replaced-consumer";
+    let id = "e2e_op_replaced_consumer";
     put_raw(&format!("/apisix/admin/consumers/{id}"), json!({ "username": id })).await;
 
     let result = sync_single(&backend, create(ResourceType::Consumer, id, json!({ "username": id }))).await;
@@ -392,7 +392,7 @@ async fn a_create_that_replaces_an_existing_resource_is_reported_as_an_update() 
 #[ignore]
 async fn a_create_of_a_new_resource_stays_a_create() {
     let backend = backend();
-    let id = "e2e-op-new-consumer";
+    let id = "e2e_op_new_consumer";
     delete_raw(&format!("/apisix/admin/consumers/{id}")).await;
 
     let result = sync_single(&backend, create(ResourceType::Consumer, id, json!({ "username": id }))).await;

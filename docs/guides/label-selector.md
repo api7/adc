@@ -66,7 +66,7 @@ To keep an existing `managed-by` value, retain it in your file and pass `--no-ma
 
 In an API7 Enterprise gateway group, two services named `catalog` get the same generated ID even if one team selects `team=a` and the other selects `team=b`. Team B's diff can show a create because it excludes team A's service. If team B has write access, syncing that ID can overwrite team A's service.
 
-When the backend reports that such a create replaced an existing resource, `adc sync` prints a warning for that resource and counts it as an update in its progress, its `--verbose 2` output and its final summary. The APISIX backend always reports it. The API7 Enterprise backend reports it only for control plane versions that distinguish a created resource from a replaced one. On older versions the event stays a create.
+When the backend reports that such a create replaced an existing resource, `adc sync` prints a warning for that resource and counts it as an update in its progress, its `--verbose 2` output and its final summary. The APISIX backend reports it whenever the resource's request succeeds on the first attempt. A request that needed a retry keeps its planned create, because the first attempt may already have created the resource. The API7 Enterprise backend reports it only for control plane versions that distinguish a created resource from a replaced one. On older versions the event stays a create.
 
 Use separate files and runs for the two teams. In each file, include all the team's services and routes with distinct IDs. The following example uses the `api7ee` backend and the gateway group selected in [backend setup](./workflow.md#configure-the-backend).
 
