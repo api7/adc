@@ -52,8 +52,7 @@ async fn handle(body: Bytes) -> Response {
     };
 
     let (include, exclude) = opts.resource_type_sets();
-    config::filter_resource_types(&mut configuration, &include, &exclude);
-
+    // Lint before filtering so group_id checks still see declared groups.
     if opts.lint {
         let issues = adc_sdk::lint::lint(&configuration);
         if !issues.is_empty() {
@@ -67,6 +66,7 @@ async fn handle(body: Bytes) -> Response {
             }));
         }
     }
+    config::filter_resource_types(&mut configuration, &include, &exclude);
 
     let gateway = match backend::build_backend(&opts) {
         Ok(gateway) => gateway,

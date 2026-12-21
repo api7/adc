@@ -264,10 +264,10 @@ pub fn inject_managed_by_label(config: &mut Value) {
 /// Merges `labels` into every resource's own `labels` map (`labels` wins on
 /// key conflict, so callers can force a value), including the nested spots
 /// a resource can be authored under (`services[].routes`,
-/// `services[].stream_routes`, `consumer_groups[].consumers`). Does not
-/// reach `services[].upstreams` or `consumers[].credentials` — neither
-/// carries its own independent identity worth labeling separately from its
-/// parent.
+/// `services[].stream_routes`). Does not reach `services[].upstreams` or
+/// `consumers[].credentials` — neither carries its own independent identity
+/// worth labeling separately from its parent. Consumer-group membership is
+/// flat (`consumers[].group_id`), so groups have no nested consumers to stamp.
 pub fn fill_labels(config: &mut Value, labels: &HashMap<String, String>) {
     if labels.is_empty() {
         return;
@@ -283,7 +283,6 @@ pub fn fill_labels(config: &mut Value, labels: &HashMap<String, String>) {
             }
             let nested_keys: &[&str] = match *key {
                 "services" => &["routes", "stream_routes"],
-                "consumer_groups" => &["consumers"],
                 _ => &[],
             };
             for nested_key in nested_keys {
@@ -335,17 +334,39 @@ pub fn sort_keys_recursively(value: &mut Value) {
 /// given). Wider in scope than [`fill_labels`]: `id` is meaningful on
 /// `services[].upstreams` and `consumers[].credentials` too, even though
 /// neither gets its own labels.
+///
+/// Consumer-group ids referenced by any `consumers[].group_id` are kept so
+/// membership roundtrips without `--with-id` (an explicit id like
+/// `engineers` is not recoverable from `generate_id(name)`).
 pub fn strip_ids(config: &mut Value) {
     let Value::Object(root) = config else { return };
+    let referenced_group_ids: std::collections::HashSet<String> = root
+        .get("consumers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|consumer| {
+            consumer
+                .get("group_id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
     for key in ["services", "ssls", "consumers", "consumer_groups"] {
         let Some(Value::Array(items)) = root.get_mut(key) else {
             continue;
         };
         for item in items.iter_mut() {
-            remove_id(item);
+            let keep_group_id = key == "consumer_groups"
+                && item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| referenced_group_ids.contains(id));
+            if !keep_group_id {
+                remove_id(item);
+            }
             let nested_keys: &[&str] = match key {
                 "services" => &["routes", "stream_routes", "upstreams"],
-                "consumer_groups" => &["consumers"],
                 "consumers" => &["credentials"],
                 _ => &[],
             };
@@ -517,13 +538,13 @@ mod tests {
             "consumers": [{
                 "id": "test_consumer",
                 "username": "test",
+                "group_id": "kept_group",
                 "credentials": [{ "id": "test_credential", "name": "TestCredential" }],
             }],
-            "consumer_groups": [{
-                "id": "test_group",
-                "name": "TestGroup",
-                "consumers": [{ "id": "test_consumer2", "username": "test2" }],
-            }],
+            "consumer_groups": [
+                { "id": "kept_group", "name": "KeptGroup" },
+                { "id": "unreferenced_group", "name": "UnreferencedGroup" },
+            ],
             // Never touched: these are maps keyed by plugin/resource name,
             // not arrays of `id`-bearing items.
             "global_rules": { "id-looking-key": { "id": "not-a-resource-id" } },
@@ -543,8 +564,15 @@ mod tests {
                     { "name": "TestService2", "stream_routes": [{ "name": "TestStreamRoute" }] },
                 ],
                 "ssls": [{ "snis": ["test"], "certificates": [] }],
-                "consumers": [{ "username": "test", "credentials": [{ "name": "TestCredential" }] }],
-                "consumer_groups": [{ "name": "TestGroup", "consumers": [{ "username": "test2" }] }],
+                "consumers": [{
+                    "username": "test",
+                    "group_id": "kept_group",
+                    "credentials": [{ "name": "TestCredential" }],
+                }],
+                "consumer_groups": [
+                    { "id": "kept_group", "name": "KeptGroup" },
+                    { "name": "UnreferencedGroup" },
+                ],
                 "global_rules": { "id-looking-key": { "id": "not-a-resource-id" } },
             })
         );
@@ -590,6 +618,7 @@ mod tests {
             username: username.to_string(),
             description: None,
             labels,
+            group_id: None,
             plugins: None,
             credentials: None,
         }
@@ -602,7 +631,6 @@ mod tests {
             description: None,
             labels,
             plugins: None,
-            consumers: None,
         }
     }
 
@@ -664,10 +692,8 @@ mod tests {
                     "routes": [{"name": "r1", "uris": ["/foo"]}],
                     "stream_routes": [],
                 }],
-                "consumer_groups": [{
-                    "name": "g1",
-                    "consumers": [{"username": "c1"}],
-                }],
+                "consumer_groups": [{ "name": "g1" }],
+                "consumers": [{ "username": "c1", "group_id": "g1" }],
             });
             fill_labels(
                 &mut config,
@@ -677,10 +703,7 @@ mod tests {
             assert_eq!(config["services"][0]["labels"]["env"], "prod");
             assert_eq!(config["services"][0]["routes"][0]["labels"]["env"], "prod");
             assert_eq!(config["consumer_groups"][0]["labels"]["env"], "prod");
-            assert_eq!(
-                config["consumer_groups"][0]["consumers"][0]["labels"]["env"],
-                "prod"
-            );
+            assert_eq!(config["consumers"][0]["labels"]["env"], "prod");
         }
 
         #[test]

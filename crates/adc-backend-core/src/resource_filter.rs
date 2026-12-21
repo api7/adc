@@ -136,6 +136,7 @@ mod tests {
             username: username.to_string(),
             description: None,
             labels,
+            group_id: None,
             plugins: None,
             credentials: None,
         }
@@ -148,7 +149,6 @@ mod tests {
             description: None,
             labels,
             plugins: None,
-            consumers: None,
         }
     }
 
