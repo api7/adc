@@ -65,12 +65,12 @@ pub fn valid() -> BackendValidateResult {
 pub fn all_ok(events: &[Event]) -> Vec<BackendSyncResult> {
     events
         .iter()
-        .map(|e| BackendSyncResult { success: true, event: Some(e.clone()), error: None, server: None, confirmed: None })
+        .map(|e| BackendSyncResult { success: true, event: Some(e.clone()), error: None, server: None, confirmed: None, applied_as: None })
         .collect()
 }
 
 pub fn failed(event: &Event, error: BackendError) -> BackendSyncResult {
-    BackendSyncResult { success: false, event: Some(event.clone()), error: Some(error), server: None, confirmed: None }
+    BackendSyncResult { success: false, event: Some(event.clone()), error: Some(error), server: None, confirmed: None, applied_as: None }
 }
 
 pub fn api_error(status: u16) -> BackendError {

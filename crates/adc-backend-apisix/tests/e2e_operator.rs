@@ -28,7 +28,7 @@ use adc_backend_apisix::Backend as ApisixBackend;
 use adc_backend_apisix::tests::Operator;
 use adc_backend_core::Method;
 use adc_sdk::Backend as _;
-use adc_sdk::{BackendSyncOptions, Event, EventKind, PathSegment, ResourceType, ValueDiff};
+use adc_sdk::{BackendSyncOptions, Event, EventKind, EventType, PathSegment, ResourceType, ValueDiff};
 use serde_json::{Value, json};
 
 mod common;
@@ -350,4 +350,74 @@ async fn stops_starting_new_groups_after_a_failure_by_default() {
     let config = backend.dump().await.unwrap();
     let consumers = config.consumers.unwrap_or_default();
     assert!(consumers.iter().all(|c| c.username != consumer_username), "the consumer from the second group must not have been created");
+}
+
+/// Removes a resource left over from an earlier run, whether or not it exists.
+async fn delete_raw(path: &str) {
+    let client = client();
+    let request = client.request(Method::DELETE, path).expect("building the delete_raw request should never fail for a well-formed path");
+    client.execute(request).await.expect("transport failure while removing leftover state");
+}
+
+async fn sync_single(backend: &ApisixBackend, event: Event) -> adc_sdk::BackendSyncResult {
+    let mut results = backend.sync(vec![event], BackendSyncOptions::default()).await.unwrap();
+    assert_eq!(results.len(), 1);
+    let result = results.remove(0);
+    assert!(result.success, "{:?}", result.error);
+    result
+}
+
+fn service_with_upstream(id: &str) -> Value {
+    json!({ "name": id, "upstream": { "nodes": [{ "host": "1.1.1.1", "port": 80, "weight": 1 }] } })
+}
+
+/// A planned create can land on a resource the diff never saw, for example
+/// one excluded by the label selector. APISIX answers that `PUT` with 200
+/// instead of 201, and the result says the event replaced it.
+#[tokio::test]
+#[ignore]
+async fn a_create_that_replaces_an_existing_resource_is_reported_as_an_update() {
+    let backend = backend();
+    let id = "e2e-op-replaced-consumer";
+    put_raw(&format!("/apisix/admin/consumers/{id}"), json!({ "username": id })).await;
+
+    let result = sync_single(&backend, create(ResourceType::Consumer, id, json!({ "username": id }))).await;
+
+    assert_eq!(result.applied_as, Some(EventType::Update));
+    assert!(result.replaced_existing());
+    sync_ok(&backend, vec![delete(ResourceType::Consumer, id)]).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_create_of_a_new_resource_stays_a_create() {
+    let backend = backend();
+    let id = "e2e-op-new-consumer";
+    delete_raw(&format!("/apisix/admin/consumers/{id}")).await;
+
+    let result = sync_single(&backend, create(ResourceType::Consumer, id, json!({ "username": id }))).await;
+
+    assert_eq!(result.applied_as, Some(EventType::Create));
+    assert!(!result.replaced_existing());
+    sync_ok(&backend, vec![delete(ResourceType::Consumer, id)]).await;
+}
+
+/// A service create also writes its upstream. Only the service's own `PUT`
+/// decides the outcome: an upstream left behind under the same id answers
+/// 200 while the service itself is new.
+#[tokio::test]
+#[ignore]
+async fn a_service_create_is_judged_by_the_service_request_not_its_upstream() {
+    let backend = backend();
+    let id = "e2e-op-new-service-old-upstream";
+    delete_raw(&format!("/apisix/admin/services/{id}")).await;
+    put_raw(&format!("/apisix/admin/upstreams/{id}"), json!({ "nodes": [{ "host": "1.1.1.1", "port": 80, "weight": 1 }] })).await;
+
+    let result = sync_single(&backend, create(ResourceType::Service, id, service_with_upstream(id))).await;
+    assert_eq!(result.applied_as, Some(EventType::Create));
+
+    let result = sync_single(&backend, create(ResourceType::Service, id, service_with_upstream(id))).await;
+    assert_eq!(result.applied_as, Some(EventType::Update));
+
+    sync_ok(&backend, vec![delete(ResourceType::Service, id)]).await;
 }

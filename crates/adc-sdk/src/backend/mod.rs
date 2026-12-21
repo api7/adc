@@ -10,7 +10,7 @@ pub use error::BackendError;
 use async_trait::async_trait;
 use semver::Version;
 
-use crate::{DefaultValue, Event, resources::Configuration};
+use crate::{DefaultValue, Event, EventType, resources::Configuration};
 
 /// The `tracing` span name a `Backend::sync` implementation should wrap
 /// each individual event's application in — a real span (entered for that
@@ -64,6 +64,22 @@ pub struct BackendSyncResult {
     /// there only when talking to a cluster new enough to wait for that
     /// confirmation). Never meaningful when `success` is `false`.
     pub confirmed: Option<bool>,
+    /// What the event's main request actually did, when the backend can
+    /// tell: a planned `Create` whose `PUT` replaced an existing resource
+    /// with the same id is `Some(Update)`. `None` when the backend cannot
+    /// tell, in which case the outcome is taken to be the planned type.
+    /// Never meaningful when `success` is `false`.
+    pub applied_as: Option<EventType>,
+}
+
+impl BackendSyncResult {
+    /// A planned create that the backend reports as having replaced an
+    /// existing resource with the same id.
+    pub fn replaced_existing(&self) -> bool {
+        self.success
+            && self.applied_as == Some(EventType::Update)
+            && self.event.as_ref().is_some_and(|event| event.event_type() == EventType::Create)
+    }
 }
 
 /// `resource_type` stays a raw string, not `ResourceType`: it's whatever the

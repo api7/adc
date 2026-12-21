@@ -3,9 +3,10 @@
 //! a timed-out request surfaces a message identifying which request it
 //! was. Doesn't need `docker compose up`, so it isn't `#[ignore]`d.
 //!
-//! `sync` resolves only the gateway_group id before handing off to the
-//! operator (`Operator` doesn't use a version or default-value at all), so
-//! which request's timeout surfaces below is always deterministic:
+//! `sync` resolves the gateway_group id first, and fails when that fails.
+//! The version it reads next only decides how a create's outcome is
+//! reported, so a failure there does not fail the sync. Which request's
+//! timeout surfaces below is therefore always deterministic:
 //! `/api/gateway_groups` specifically.
 
 use std::time::Duration;

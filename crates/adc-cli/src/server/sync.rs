@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use adc_sdk::resources::Configuration;
-use adc_sdk::{Backend, BackendError, BackendSyncOptions, BackendSyncResult, BackendValidateResult, BackendValidationError, Event, ResourceType};
+use adc_sdk::{Backend, BackendError, BackendSyncOptions, BackendSyncResult, BackendValidateResult, BackendValidationError, Event, EventType, ResourceType};
 use axum::Json;
 use axum::body::Bytes;
 use axum::http::StatusCode;
@@ -131,11 +131,18 @@ fn status_of(total: usize, successes: usize, failures: usize) -> SyncStatus {
 /// target, not a cluster to distinguish between), and skip it entirely
 /// rather than serializing an always-`null` field, so consumers see an
 /// absent key instead of a `null` one.
+///
+/// `applied_as` is what the event's main request actually did (`create` or
+/// `update`), present only when the backend could tell. `event.type` stays
+/// the planned type, so a planned create that replaced an existing resource
+/// has `"type": "create"` and `applied_as: "update"`.
 #[derive(Serialize)]
 struct SuccessEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     server: Option<String>,
     event: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    applied_as: Option<&'static str>,
     synced_at: String,
 }
 
@@ -160,6 +167,7 @@ fn output(results: &[BackendSyncResult]) -> Value {
         "success": successes.iter().map(|r| SuccessEntry {
             server: r.server.clone(),
             event: r.event.as_ref().map(simplify_event),
+            applied_as: r.applied_as.map(event_type_name),
             synced_at: now.clone(),
         }).collect::<Vec<_>>(),
         "failed": failures.iter().map(|r| FailedEntry {
@@ -219,7 +227,7 @@ async fn output_for_apisix_standalone(
         SyncStatus::Success => {
             let success = events
                 .iter()
-                .map(|event| SuccessEntry { server: None, event: Some(simplify_event(event)), synced_at: now.clone() })
+                .map(|event| SuccessEntry { server: None, event: Some(simplify_event(event)), applied_as: None, synced_at: now.clone() })
                 .collect::<Vec<_>>();
             let status_code = if all_confirmed(results) { StatusCode::OK } else { StatusCode::ACCEPTED };
             (status_code, success, Vec::new())
@@ -227,7 +235,7 @@ async fn output_for_apisix_standalone(
         SyncStatus::PartialFailure => {
             let success = events
                 .iter()
-                .map(|event| SuccessEntry { server: None, event: Some(simplify_event(event)), synced_at: now.clone() })
+                .map(|event| SuccessEntry { server: None, event: Some(simplify_event(event)), applied_as: None, synced_at: now.clone() })
                 .collect::<Vec<_>>();
             // A server outright failing isn't "done" even if the rest confirmed -- the
             // cluster is left inconsistent, `endpoint_status` names which one, and `202`
@@ -323,6 +331,15 @@ fn confirmation_of(result: &BackendSyncResult) -> Option<Confirmation> {
     }
 }
 
+/// The same spelling as the `type` of a serialized event.
+fn event_type_name(event_type: EventType) -> &'static str {
+    match event_type {
+        EventType::Create => "create",
+        EventType::Update => "update",
+        EventType::Delete => "delete",
+    }
+}
+
 fn simplify_event(event: &Event) -> Value {
     let mut value = match serde_json::to_value(event) {
         Ok(value) => value,
@@ -353,7 +370,7 @@ mod tests {
     use super::*;
 
     fn result(success: bool, confirmed: Option<bool>) -> BackendSyncResult {
-        BackendSyncResult { success, event: None, error: None, server: Some("s1".to_string()), confirmed }
+        BackendSyncResult { success, event: None, error: None, server: Some("s1".to_string()), confirmed, applied_as: None }
     }
 
     fn validation_error(reported_id: &str, error: &str, event: Option<Event>) -> BackendValidationError {
@@ -450,13 +467,14 @@ mod tests {
         let failed_event = Event::new(ResourceType::Route, EventKind::Create { new_value: json!({}) }, "r1", "test-route");
 
         let results = vec![
-            BackendSyncResult { success: true, event: Some(success_event), error: None, server: Some("s1".into()), confirmed: Some(true) },
+            BackendSyncResult { success: true, event: Some(success_event), error: None, server: Some("s1".into()), confirmed: Some(true), applied_as: None },
             BackendSyncResult {
                 success: false,
                 event: Some(failed_event),
                 error: Some(BackendError::Api { status: 400, message: "bad config".into() }),
                 server: Some("s1".into()),
                 confirmed: None,
+                applied_as: None,
             },
         ];
 
@@ -475,9 +493,39 @@ mod tests {
         }
     }
 
+    /// `event.type` keeps the planned type for existing consumers, and
+    /// `applied_as` is added only where the backend reported an outcome.
+    #[test]
+    fn a_success_entry_carries_the_reported_outcome_only_when_there_is_one() {
+        let created = |id: &str| Event::new(ResourceType::Consumer, EventKind::Create { new_value: json!({}) }, id, id);
+        let success = |id: &str, applied_as| BackendSyncResult {
+            success: true,
+            event: Some(created(id)),
+            error: None,
+            server: None,
+            confirmed: None,
+            applied_as,
+        };
+
+        let body = output(&[
+            success("replaced", Some(EventType::Update)),
+            success("created", Some(EventType::Create)),
+            success("unknown", None),
+        ]);
+
+        let entries = body["success"].as_array().unwrap();
+        for entry in entries {
+            assert_eq!(entry["event"]["type"], json!("create"), "{body}");
+        }
+        assert_eq!(entries[0]["applied_as"], json!("update"), "{body}");
+        assert_eq!(entries[1]["applied_as"], json!("create"), "{body}");
+        assert!(!entries[2].as_object().unwrap().contains_key("applied_as"), "{body}");
+        assert_eq!(body["success_count"], json!(3), "{body}");
+    }
+
     #[test]
     fn a_none_server_is_an_absent_key_not_a_null_value() {
-        let entry = SuccessEntry { server: None, event: None, synced_at: "t".to_string() };
+        let entry = SuccessEntry { server: None, event: None, applied_as: None, synced_at: "t".to_string() };
         let value = serde_json::to_value(entry).unwrap();
         assert!(!value.as_object().unwrap().contains_key("server"), "{value}");
 
@@ -488,7 +536,7 @@ mod tests {
 
     #[test]
     fn a_some_server_still_serializes_normally() {
-        let entry = SuccessEntry { server: Some("s1".to_string()), event: None, synced_at: "t".to_string() };
+        let entry = SuccessEntry { server: Some("s1".to_string()), event: None, applied_as: None, synced_at: "t".to_string() };
         let value = serde_json::to_value(entry).unwrap();
         assert_eq!(value["server"], json!("s1"));
     }

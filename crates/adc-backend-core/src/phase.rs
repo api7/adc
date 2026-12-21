@@ -103,7 +103,7 @@ mod tests {
     }
 
     fn result(success: bool) -> adc_sdk::BackendSyncResult {
-        adc_sdk::BackendSyncResult { success, event: None, error: None, server: None, confirmed: None }
+        adc_sdk::BackendSyncResult { success, event: None, error: None, server: None, confirmed: None, applied_as: None }
     }
 
     fn sync_phase_status(results: Vec<adc_sdk::BackendSyncResult>) -> opentelemetry::trace::Status {

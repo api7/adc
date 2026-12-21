@@ -232,7 +232,7 @@ where
             let Some(state) = guard.as_mut() else { return };
             state.completed += 1;
             if error.is_none() {
-                match fields.as_ref().map(|f| f.event_type.as_str()) {
+                match fields.as_ref().map(SpanFields::outcome_type) {
                     Some("Create") => state.created += 1,
                     Some("Update") => state.updated += 1,
                     Some("Delete") => state.deleted += 1,

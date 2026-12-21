@@ -318,6 +318,40 @@ fn sync_counts_deletes_cascaded_by_their_parent_as_applied() {
     );
 }
 
+/// The same file under another label selector: the resources synced under
+/// the first one are outside the compared set, so the diff plans creates
+/// with their IDs, and the gateway replaces them.
+#[test]
+#[ignore]
+fn sync_reports_a_create_that_replaced_an_existing_resource_as_an_update() {
+    let dir = scratch_dir("sync_replace");
+    let first = "adc-cli-e2e=replace-first";
+    let second = "adc-cli-e2e=replace-second";
+    cleanup(&dir, first);
+    cleanup(&dir, second);
+    let file = write_file(&dir, "adc.yaml", &config("cli-e2e-replace"));
+
+    let created = adc(&dir, "sync", &["-f", &file, "--label-selector", first, "--verbose", "2"]);
+    let output = format!("{}{}", stdout(&created), stderr(&created));
+    assert!(created.status.success(), "{output}");
+    assert!(output.contains("Sync completed: 2 applied, 0 failed"), "{output}");
+    assert!(output.contains("success   Create service \"cli-e2e-replace\""), "{output}");
+    assert!(!output.contains("replaced an existing resource"), "{output}");
+
+    let replaced = adc(&dir, "sync", &["-f", &file, "--label-selector", second, "--verbose", "2"]);
+    let output = format!("{}{}", stdout(&replaced), stderr(&replaced));
+    assert!(replaced.status.success(), "{output}");
+    assert!(output.contains("Sync completed: 2 applied (2 creates applied as updates), 0 failed"), "{output}");
+    assert!(output.contains("success   Update service \"cli-e2e-replace\""), "{output}");
+    assert!(output.contains("success   Update route \"cli-e2e-replace-route\""), "{output}");
+    assert!(
+        output.contains("service \"cli-e2e-replace\"") && output.contains("replaced an existing resource with the same ID"),
+        "{output}"
+    );
+
+    cleanup(&dir, second);
+}
+
 #[test]
 #[ignore]
 fn sync_leaves_resources_outside_the_label_selector_alone() {

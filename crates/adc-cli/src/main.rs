@@ -291,12 +291,22 @@ async fn cmd_sync(args: SyncArgs) -> Result<(), CliError> {
     // Counted from the events, not the results: a delete cascaded by its
     // parent's is applied without having a result of its own.
     let applied = total - failed;
-    let summary = format!("Sync completed: {applied} applied, {failed} failed");
-    progress::info(&summary);
+    let replaced = results.iter().filter(|result| result.replaced_existing()).count();
+    progress::info(&sync_summary(applied, failed, replaced));
     if failed > 0 {
         return Err(CliError::msg("sync completed with failures"));
     }
     Ok(())
+}
+
+/// A planned create that replaced an existing resource is named in the
+/// summary as the update it was. Without one the line is unchanged.
+fn sync_summary(applied: usize, failed: usize, replaced: usize) -> String {
+    match replaced {
+        0 => format!("Sync completed: {applied} applied, {failed} failed"),
+        1 => format!("Sync completed: {applied} applied (1 create applied as an update), {failed} failed"),
+        _ => format!("Sync completed: {applied} applied ({replaced} creates applied as updates), {failed} failed"),
+    }
 }
 
 async fn cmd_convert(args: ConvertArgs) -> Result<(), CliError> {

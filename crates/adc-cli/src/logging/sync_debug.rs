@@ -123,6 +123,7 @@ mod tests {
             resource_type: "route".to_string(),
             resource_name: "foo-route".to_string(),
             event_type: "Delete".to_string(),
+            applied_as: None,
             cascaded_by: cascaded_by.map(str::to_string),
             error: None,
         }

@@ -27,7 +27,8 @@ pub use retry::RetryPolicy;
 pub use fetch::{FETCH_SPAN_NAME, fetch_span, in_fetch, in_fetch_sync};
 pub use phase::{PHASE_SPAN_NAME, in_phase, in_sync_phase, phase_span, record_failure};
 pub use sync_event::{
-    EXPORT_ONLY_TARGET, record_event_value, record_sync_event_outcome, sync_event_name,
+    EXPORT_ONLY_TARGET, put_outcome, record_applied_as, record_event_value,
+    record_sync_event_outcome, sync_event_name,
 };
 pub use tls::TlsConfig;
 
