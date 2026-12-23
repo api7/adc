@@ -293,6 +293,12 @@ async fn cmd_sync(args: SyncArgs) -> Result<(), CliError> {
     let applied = total - failed;
     let replaced = results.iter().filter(|result| result.replaced_existing()).count();
     progress::info(&sync_summary(applied, failed, replaced));
+    // Said once here, so the warning for each resource can stay short. It
+    // goes through `progress` because a `tracing` warning at this point
+    // erases the summary lines on an interactive terminal.
+    if replaced > 0 {
+        progress::info("Check label selector and resource-type filters for the replaced resources");
+    }
     if failed > 0 {
         return Err(CliError::msg("sync completed with failures"));
     }

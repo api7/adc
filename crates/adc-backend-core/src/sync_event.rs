@@ -1,4 +1,6 @@
 use adc_sdk::{Event, EventType};
+use opentelemetry::trace::TraceContextExt as _;
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 /// The event's main `PUT` answered with this status, read as what it did.
 /// The APISIX Admin API, and API7 EE control planes new enough to make the
@@ -24,16 +26,18 @@ pub fn put_outcome(status: u16) -> Option<EventType> {
 pub fn record_applied_as(event: &Event, applied: EventType) {
     let span = tracing::Span::current();
     span.record("adc.event.applied_as", tracing::field::debug(applied));
-    span.record(
-        "otel.name",
-        sync_event_name(applied, event.resource_type, &event.resource_name),
-    );
+    // Recording `otel.name` again has no effect once the span has been
+    // entered, so the exported span is renamed directly.
+    span.context().span().update_name(sync_event_name(
+        applied,
+        event.resource_type,
+        &event.resource_name,
+    ));
     if event.event_type() == EventType::Create && applied == EventType::Update {
         tracing::warn!(
-            "{} \"{}\" (id {:?}): replaced an existing resource with the same ID that was outside the compared set, for example excluded by the label selector or resource-type filters; counted as an update",
+            "{} \"{}\": replaced an existing resource",
             event.resource_type,
             event.resource_name,
-            event.resource_id,
         );
     }
 }
@@ -87,6 +91,8 @@ pub fn record_event_value(event: &impl serde::Serialize) {
 mod tests {
     use std::sync::{Arc, Mutex};
 
+    use opentelemetry::trace::TracerProvider as _;
+    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     use tracing::field::{Field, Visit};
     use tracing_subscriber::Layer;
     use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -140,8 +146,9 @@ mod tests {
     }
 
     /// Every span field recorded and every event message emitted while
-    /// `record_applied_as(event, applied)` runs inside a sync_event span.
-    fn applied(planned: adc_sdk::EventKind, applied: adc_sdk::EventType) -> (Vec<String>, Vec<String>) {
+    /// `record_applied_as(event, applied)` runs inside a sync_event span,
+    /// and the name that span is exported under.
+    fn applied(planned: adc_sdk::EventKind, applied: adc_sdk::EventType) -> (Vec<String>, Vec<String>, String) {
         #[derive(Clone, Default)]
         struct Messages(Arc<Mutex<Vec<String>>>);
         impl<S: tracing::Subscriber> Layer<S> for Messages {
@@ -160,7 +167,12 @@ mod tests {
 
         let fields = Recorded::default();
         let messages = Messages::default();
-        let subscriber = tracing_subscriber::registry().with(fields.clone()).with(messages.clone());
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder().with_simple_exporter(exporter.clone()).build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("test")))
+            .with(fields.clone())
+            .with(messages.clone());
         let event = adc_sdk::Event::new(adc_sdk::ResourceType::Route, planned, "r1-id", "r1");
         tracing::subscriber::with_default(subscriber, || {
             let span = tracing::info_span!(
@@ -173,30 +185,52 @@ mod tests {
         });
         let fields = fields.0.lock().unwrap().clone();
         let messages = messages.0.lock().unwrap().clone();
-        (fields, messages)
+        provider.force_flush().unwrap();
+        let name = exporter.get_finished_spans().unwrap()[0].name.to_string();
+        (fields, messages, name)
     }
 
     #[test]
     fn a_create_that_replaced_a_resource_is_renamed_and_warns() {
-        let (fields, messages) = applied(
+        let (fields, messages, name) = applied(
             adc_sdk::EventKind::Create { new_value: serde_json::json!({}) },
             adc_sdk::EventType::Update,
         );
-        assert_eq!(fields, ["adc.event.applied_as=Update", "otel.name=\"Update route \\\"r1\\\"\""]);
+        assert_eq!(fields, ["adc.event.applied_as=Update"]);
+        assert_eq!(name, "Update route \"r1\"");
         assert_eq!(messages.len(), 1, "{messages:?}");
-        assert!(messages[0].contains("route \"r1\" (id \"r1-id\")"), "{messages:?}");
-        assert!(messages[0].contains("replaced an existing resource with the same ID"), "{messages:?}");
-        assert!(messages[0].contains("label selector or resource-type filters"), "{messages:?}");
+        assert_eq!(messages[0], "route \"r1\": replaced an existing resource");
     }
 
     #[test]
     fn a_create_that_created_the_resource_does_not_warn() {
-        let (fields, messages) = applied(
+        let (fields, messages, name) = applied(
             adc_sdk::EventKind::Create { new_value: serde_json::json!({}) },
             adc_sdk::EventType::Create,
         );
+        assert_eq!(name, "Create route \"r1\"");
         assert_eq!(fields[0], "adc.event.applied_as=Create");
         assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    /// Without trace export there is no span to rename, and the console
+    /// layers still receive the outcome.
+    #[test]
+    fn the_outcome_is_recorded_without_trace_export() {
+        let fields = Recorded::default();
+        let subscriber = tracing_subscriber::registry().with(fields.clone());
+        let event = adc_sdk::Event::new(
+            adc_sdk::ResourceType::Route,
+            adc_sdk::EventKind::Create { new_value: serde_json::json!({}) },
+            "r1-id",
+            "r1",
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            let span = tracing::info_span!("sync_event", adc.event.applied_as = tracing::field::Empty);
+            let _entered = span.enter();
+            super::record_applied_as(&event, adc_sdk::EventType::Update);
+        });
+        assert_eq!(*fields.0.lock().unwrap(), ["adc.event.applied_as=Update"]);
     }
 
     #[test]
