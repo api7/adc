@@ -221,6 +221,55 @@ mod tests {
         assert_eq!(event.status, Status::Error { description: "boom".into() });
     }
 
+    /// The rename goes through the real export layer, with the span entered
+    /// by an instrumented future and already holding a child, as in a sync.
+    #[tokio::test]
+    async fn a_replaced_create_is_exported_as_an_update_with_both_types() {
+        use tracing::Instrument as _;
+
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder().with_simple_exporter(exporter.clone()).build();
+        let layer = export_layer(provider.tracer("test"), tracing_subscriber::EnvFilter::new("info"));
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+        let event = adc_sdk::Event::new(
+            adc_sdk::ResourceType::Route,
+            adc_sdk::EventKind::Create { new_value: serde_json::json!({}) },
+            "r1-id",
+            "r1",
+        );
+
+        async {
+            let span = tracing::info_span!(
+                adc_sdk::SYNC_EVENT_SPAN_NAME,
+                otel.name = "Create route \"r1\"",
+                adc.event.type = "Create",
+                adc.event.applied_as = tracing::field::Empty,
+            );
+            async {
+                tracing::info_span!("http_request").in_scope(|| {});
+                tokio::task::yield_now().await;
+                adc_backend_core::record_applied_as(&event, adc_sdk::EventType::Update);
+            }
+            .instrument(span)
+            .await;
+        }
+        .instrument(tracing::info_span!(adc_sdk::ADC_TASK_SPAN_NAME))
+        .await;
+
+        let spans = exporter.get_finished_spans().unwrap();
+        let span = spans.iter().find(|span| span.name.ends_with("route \"r1\"")).unwrap();
+        assert_eq!(span.name, "Update route \"r1\"");
+        let values = |key: &str| {
+            span.attributes
+                .iter()
+                .filter(|attribute| attribute.key.as_str() == key)
+                .map(|attribute| attribute.value.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values("adc.event.type"), ["Create"]);
+        assert_eq!(values("adc.event.applied_as"), ["Update"]);
+    }
+
     #[test]
     fn the_whole_event_is_exported_as_a_span_event_at_debug_level_only() {
         let event = serde_json::json!({"resource_type": "route", "new": {"name": "r"}});

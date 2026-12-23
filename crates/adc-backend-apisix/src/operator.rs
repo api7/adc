@@ -28,11 +28,12 @@
 //!   creates, matching the differ's own topological ordering.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use adc_backend_core::{
     HttpClient, Method, RetryPolicy, concurrent_map, concurrent_map_until_err,
-    deserialize_event_value, encode_path_segment, missing_parent, record_sync_event_outcome,
-    to_request_body,
+    deserialize_event_value, encode_path_segment, missing_parent, record_applied_as,
+    record_sync_event_outcome, to_request_body,
 };
 use adc_sdk::resources::{self as adc};
 use adc_sdk::{
@@ -106,6 +107,7 @@ impl Operator {
                             error: Some(error),
                             server: None,
                             confirmed: None,
+                            applied_as: None,
                         }),
                     }
                 }
@@ -129,6 +131,7 @@ impl Operator {
             adc.resource.type = %event.resource_type,
             adc.resource.name = %event.resource_name,
             adc.event.type = ?event.event_type(),
+            adc.event.applied_as = tracing::field::Empty,
             otel.status_code = tracing::field::Empty,
             otel.status_description = tracing::field::Empty,
         )
@@ -168,17 +171,24 @@ impl Operator {
                 error: Some(error),
                 server: None,
                 confirmed: None,
+                applied_as: None,
             });
         }
 
         match self.operate(&event).await {
-            Ok(()) => Ok(BackendSyncResult {
-                success: true,
-                event: Some(event),
-                error: None,
-                server: None,
-                confirmed: None,
-            }),
+            Ok(applied_as) => {
+                if let Some(applied) = applied_as {
+                    record_applied_as(&event, applied);
+                }
+                Ok(BackendSyncResult {
+                    success: true,
+                    event: Some(event),
+                    error: None,
+                    server: None,
+                    confirmed: None,
+                    applied_as,
+                })
+            }
             Err(error) => Err((event, error)),
         }
     }
@@ -213,24 +223,41 @@ impl Operator {
     /// events (which do carry the full prior state) but not for a
     /// hand-built one with an incomplete `old_value` — treating "already
     /// gone" as success here doesn't depend on that being reliable.
-    async fn operate(&self, event: &Event) -> Result<(), BackendError> {
+    ///
+    /// Returns what a create event's main `PUT` did, read from its status
+    /// (see [`adc_backend_core::put_outcome`]). Only a first attempt
+    /// counts: a retry after a lost response can find the resource the
+    /// first attempt created and answer 200, so a retried request reports
+    /// nothing. Updates and deletes report nothing either.
+    async fn operate(&self, event: &Event) -> Result<Option<EventType>, BackendError> {
+        let mut applied_as = None;
         for (method, path, body, kind) in build_requests(event, &self.version)? {
             let tolerate_missing = method == Method::DELETE && kind == RequestKind::Upstream;
-            self.retry_policy
+            let attempts = AtomicUsize::new(0);
+            let status = self
+                .retry_policy
                 .run(is_retriable, || async {
+                    attempts.fetch_add(1, Ordering::Relaxed);
                     let mut builder = self.client.request(method.clone(), &path)?;
                     if let Some(body) = &body {
                         builder = builder.json(body);
                     }
                     let response = self.client.execute(builder).await?;
-                    if tolerate_missing && response.status().as_u16() == 404 {
-                        return Ok(());
+                    let status = response.status().as_u16();
+                    if tolerate_missing && status == 404 {
+                        return Ok(status);
                     }
-                    HttpClient::require_success(response).await.map(|_| ())
+                    HttpClient::require_success(response).await.map(|_| status)
                 })
                 .await?;
+            if kind == RequestKind::Main
+                && event.event_type() == EventType::Create
+                && attempts.load(Ordering::Relaxed) == 1
+            {
+                applied_as = adc_backend_core::put_outcome(status);
+            }
         }
-        Ok(())
+        Ok(applied_as)
     }
 }
 
@@ -1059,7 +1086,7 @@ mod tests {
 
     #[allow(clippy::result_large_err)]
     fn succeeded(event: Event) -> Result<BackendSyncResult, (Event, BackendError)> {
-        Ok(BackendSyncResult { success: true, event: Some(event), error: None, server: None, confirmed: None })
+        Ok(BackendSyncResult { success: true, event: Some(event), error: None, server: None, confirmed: None, applied_as: None })
     }
 
     fn parent_delete() -> Event {

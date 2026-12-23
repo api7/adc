@@ -50,6 +50,7 @@ fn creates_updates_deletes_consumer_credentials() {
         "delete",
     );
     del.parent_id = Some(consumer_name.to_string());
+    del.parent_name = Some(consumer_name.to_string());
 
     let mut create = ev(
         ResourceType::ConsumerCredential,
@@ -58,6 +59,7 @@ fn creates_updates_deletes_consumer_credentials() {
         "create",
     );
     create.parent_id = Some(consumer_name.to_string());
+    create.parent_name = Some(consumer_name.to_string());
 
     let mut update = ev(
         ResourceType::ConsumerCredential,
@@ -74,6 +76,7 @@ fn creates_updates_deletes_consumer_credentials() {
         "update",
     );
     update.parent_id = Some(consumer_name.to_string());
+    update.parent_name = Some(consumer_name.to_string());
 
     assert_eq!(DifferV4::diff(&local, &remote, None), vec![del, create, update]);
 }
@@ -122,6 +125,7 @@ fn deletes_consumer_credentials_when_consumer_is_deleted() {
         "delete",
     );
     cred_del.parent_id = Some(consumer_name.to_string());
+    cred_del.parent_name = Some(consumer_name.to_string());
 
     assert_eq!(DifferV4::diff(&local, &remote, None), vec![cred_del, consumer_del]);
 }

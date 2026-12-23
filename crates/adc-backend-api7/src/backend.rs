@@ -15,6 +15,10 @@ use crate::operator::Operator;
 use crate::typing;
 use crate::validator::Validator;
 
+/// What `resolved_version` reports for a control plane whose version is not
+/// a release number, such as the `"dev"` of an unreleased build.
+pub(crate) const UNRELEASED_VERSION: Version = Version::new(999, 999, 999);
+
 pub struct Backend {
     client: HttpClient,
     gateway_group: GatewayGroupResolver,
@@ -56,7 +60,7 @@ impl Backend {
                 in_fetch("Detect gateway version", async {
                     let request = self.client.request(Method::GET, "/api/version")?;
                     let body: typing::ValueResponse<String> = self.client.send_json(request).await?;
-                    Ok::<_, BackendError>(coerce_version(&body.value).unwrap_or_else(|| Version::new(999, 999, 999)))
+                    Ok::<_, BackendError>(coerce_version(&body.value).unwrap_or(UNRELEASED_VERSION))
                 })
             })
             .await?;
@@ -112,7 +116,10 @@ impl adc_sdk::Backend for Backend {
         opts: BackendSyncOptions,
     ) -> Result<Vec<BackendSyncResult>, BackendError> {
         let gateway_group_id = self.gateway_group.resolve().await?;
-        Operator::new(self.client.clone(), gateway_group_id)
+        // A version that cannot be read only leaves the outcome of each
+        // create unknown, which is no reason to fail the sync.
+        let version = self.resolved_version().await.ok();
+        Operator::new(self.client.clone(), gateway_group_id, version.as_ref())
             .sync(events, opts)
             .await
     }

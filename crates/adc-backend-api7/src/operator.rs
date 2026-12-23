@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 
 use adc_backend_core::{
     HttpClient, Method, RequestBuilder, concurrent_map, concurrent_map_until_err, deserialize_event_value,
-    encode_path_segment, missing_parent, record_sync_event_outcome,
+    encode_path_segment, missing_parent, record_applied_as, record_sync_event_outcome,
     to_request_body,
 };
 use adc_sdk::resources::{self as adc};
@@ -30,6 +30,7 @@ use adc_sdk::{
     BackendError, BackendSyncOptions, BackendSyncResult, DEFAULT_EXIT_ON_FAILURE, Event, EventType, ResourceType,
     SYNC_EVENT_SPAN_NAME,
 };
+use semver::Version;
 use serde_json::Value;
 
 use crate::transformer;
@@ -39,13 +40,18 @@ use crate::utils::resource_type_to_api_name;
 pub struct Operator {
     client: HttpClient,
     gateway_group_id: Option<String>,
+    reports_put_outcome: bool,
 }
 
 impl Operator {
-    pub fn new(client: HttpClient, gateway_group_id: Option<String>) -> Self {
+    /// `version` is the control plane's, `None` when it could not be read.
+    /// It decides whether a create's `PUT` status is read as its outcome,
+    /// see [`put_status_tells_create_from_replace`].
+    pub fn new(client: HttpClient, gateway_group_id: Option<String>, version: Option<&Version>) -> Self {
         Self {
             client,
             gateway_group_id,
+            reports_put_outcome: version.is_some_and(put_status_tells_create_from_replace),
         }
     }
 
@@ -90,6 +96,7 @@ impl Operator {
                             error: Some(error),
                             server: None,
                             confirmed: None,
+                            applied_as: None,
                         }),
                     }
                 }
@@ -109,6 +116,7 @@ impl Operator {
             adc.resource.type = %event.resource_type,
             adc.resource.name = %event.resource_name,
             adc.event.type = ?event.event_type(),
+            adc.event.applied_as = tracing::field::Empty,
             otel.status_code = tracing::field::Empty,
             otel.status_description = tracing::field::Empty,
         )
@@ -127,18 +135,27 @@ impl Operator {
         record_sync_event_outcome(&tracing::Span::current(), error_text.as_deref());
 
         match outcome {
-            Ok(()) => Ok(BackendSyncResult {
-                success: true,
-                event: Some(event),
-                error: None,
-                server: None,
-                confirmed: None,
-            }),
+            Ok(applied_as) => {
+                if let Some(applied) = applied_as {
+                    record_applied_as(&event, applied);
+                }
+                Ok(BackendSyncResult {
+                    success: true,
+                    event: Some(event),
+                    error: None,
+                    server: None,
+                    confirmed: None,
+                    applied_as,
+                })
+            }
             Err(error) => Err((event, error)),
         }
     }
 
-    async fn operate(&self, event: &Event) -> Result<(), BackendError> {
+    /// Returns what a create event's `PUT` did, read from its status (see
+    /// [`adc_backend_core::put_outcome`]), when the control plane is known
+    /// to make that distinction. Updates and deletes report nothing.
+    async fn operate(&self, event: &Event) -> Result<Option<EventType>, BackendError> {
         let path = build_path(event)?;
         let is_delete = event.event_type() == EventType::Delete;
 
@@ -153,7 +170,9 @@ impl Operator {
         if !is_delete {
             builder = builder.json(&request_body(event)?);
         }
-        self.client.send(builder).await.map(|_| ())
+        let response = self.client.send(builder).await?;
+        let reports = self.reports_put_outcome && event.event_type() == EventType::Create;
+        Ok(reports.then(|| adc_backend_core::put_outcome(response.status().as_u16())).flatten())
     }
 
     fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, BackendError> {
@@ -163,6 +182,18 @@ impl Operator {
         }
         Ok(builder)
     }
+}
+
+/// Whether a control plane of `version` answers a `PUT` with 201 when it
+/// created the resource and 200 when it replaced an existing one. Older
+/// control planes answer 200 for both, which says nothing about the
+/// outcome. The only place that decides this from the version.
+///
+/// The first release carrying the change is not known yet, so the bound
+/// sits above every release: only the version an unreleased build reports
+/// passes.
+fn put_status_tells_create_from_replace(version: &Version) -> bool {
+    *version >= crate::backend::UNRELEASED_VERSION
 }
 
 /// Buckets events by `(resource_type, event_type)`, preserving each
@@ -559,7 +590,7 @@ mod tests {
 
     #[allow(clippy::result_large_err)]
     fn succeeded(event: Event) -> Result<BackendSyncResult, (Event, BackendError)> {
-        Ok(BackendSyncResult { success: true, event: Some(event), error: None, server: None, confirmed: None })
+        Ok(BackendSyncResult { success: true, event: Some(event), error: None, server: None, confirmed: None, applied_as: None })
     }
 
     fn parent_delete() -> Event {

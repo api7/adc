@@ -178,7 +178,7 @@ impl Operator {
                 match put_one(&server.client, body, digest, wait_ms).await {
                     Ok(status) => {
                         let confirmed = is_confirmed(&version, status);
-                        Ok(BackendSyncResult { success: true, event: None, error: None, server: Some(server.server), confirmed: Some(confirmed) })
+                        Ok(BackendSyncResult { success: true, event: None, error: None, server: Some(server.server), confirmed: Some(confirmed), applied_as: None })
                     }
                     Err(error) => {
                         if let Some(message) = conf_version_rejection_message(&error) {
@@ -217,7 +217,7 @@ impl Operator {
                 .map(|outcome| match outcome {
                     Ok(result) => result,
                     Err((server, error)) => {
-                        BackendSyncResult { success: false, event: None, error: Some(error), server: Some(server), confirmed: None }
+                        BackendSyncResult { success: false, event: None, error: Some(error), server: Some(server), confirmed: None, applied_as: None }
                     }
                 })
                 .collect()
@@ -1008,6 +1008,7 @@ mod tests {
                     resource_id: "svc-1".to_string(),
                     resource_name: "svc-1".to_string(),
                     parent_id: None,
+                    parent_name: None,
                 };
 
                 let changes = ChangeSet::from_events(&[service_event]).unwrap();
@@ -1046,6 +1047,7 @@ mod tests {
                     resource_id: "svc-1".to_string(),
                     resource_name: "svc-1".to_string(),
                     parent_id: None,
+                    parent_name: None,
                 };
 
                 let changes = ChangeSet::from_events(&[service_event]).unwrap();

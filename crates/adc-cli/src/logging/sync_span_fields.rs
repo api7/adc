@@ -9,6 +9,9 @@ pub struct SpanFields {
     pub resource_type: String,
     pub resource_name: String,
     pub event_type: String,
+    /// What the event's main request actually did, when the backend could
+    /// tell. Overrides `event_type` everywhere the event is counted or named.
+    pub applied_as: Option<String>,
     /// The deleted parent that removed this resource. Set only for an event
     /// that sends no request of its own.
     pub cascaded_by: Option<String>,
@@ -16,10 +19,16 @@ pub struct SpanFields {
 }
 
 impl SpanFields {
+    /// The type the event counts as: its outcome when known, its planned
+    /// type otherwise.
+    pub fn outcome_type(&self) -> &str {
+        self.applied_as.as_deref().unwrap_or(&self.event_type)
+    }
+
     pub fn display(&self) -> String {
         format!(
             "{} {} \"{}\"",
-            self.event_type, self.resource_type, self.resource_name
+            self.outcome_type(), self.resource_type, self.resource_name
         )
     }
 }
@@ -30,6 +39,7 @@ impl Visit for SpanFields {
             "adc.resource.type" => self.resource_type = value.to_string(),
             "adc.resource.name" => self.resource_name = value.to_string(),
             "adc.event.type" => self.event_type = value.to_string(),
+            "adc.event.applied_as" => self.applied_as = Some(value.to_string()),
             "adc.cascaded_by" => self.cascaded_by = Some(value.to_string()),
             "otel.status_description" => self.error = Some(value.to_string()),
             _ => {}
@@ -41,6 +51,7 @@ impl Visit for SpanFields {
             "adc.resource.type" => self.resource_type = format!("{value:?}"),
             "adc.resource.name" => self.resource_name = format!("{value:?}"),
             "adc.event.type" => self.event_type = format!("{value:?}"),
+            "adc.event.applied_as" => self.applied_as = Some(format!("{value:?}")),
             "adc.cascaded_by" => self.cascaded_by = Some(format!("{value:?}")),
             "otel.status_description" => self.error = Some(format!("{value:?}")),
             _ => {}
@@ -91,6 +102,7 @@ mod tests {
                 adc.resource.type = "route",
                 adc.resource.name = "r1",
                 adc.event.type = "Create",
+                adc.event.applied_as = tracing::field::Empty,
                 otel.status_code = tracing::field::Empty,
                 otel.status_description = tracing::field::Empty,
             );
@@ -106,6 +118,22 @@ mod tests {
             span.record("otel.status_description", "boom");
         });
         assert_eq!(fields.error.as_deref(), Some("boom"));
+        assert_eq!(fields.display(), "Create route \"r1\"");
+    }
+
+    #[test]
+    fn a_reported_outcome_names_the_event() {
+        let fields = decoded(|span| {
+            span.record("adc.event.applied_as", tracing::field::debug(adc_sdk::EventType::Update));
+        });
+        assert_eq!(fields.outcome_type(), "Update");
+        assert_eq!(fields.display(), "Update route \"r1\"");
+    }
+
+    #[test]
+    fn without_an_outcome_the_planned_type_names_the_event() {
+        let fields = decoded(|_| {});
+        assert_eq!(fields.applied_as, None);
         assert_eq!(fields.display(), "Create route \"r1\"");
     }
 

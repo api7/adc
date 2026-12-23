@@ -261,6 +261,7 @@ fn updates_service_nested_route() {
         route_name,
     );
     expected.parent_id = Some(generate_id(service_name));
+    expected.parent_name = Some(service_name.to_string());
 
     assert_eq!(DifferV4::diff(&local, &remote, None), vec![expected]);
 }
@@ -313,6 +314,7 @@ fn updates_service_and_its_nested_route() {
         route_name,
     );
     route_ev.parent_id = Some(service_id.clone());
+    route_ev.parent_name = Some(service_name.to_string());
 
     let service_ev = ev(
         ResourceType::Service,

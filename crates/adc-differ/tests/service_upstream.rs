@@ -96,6 +96,7 @@ fn creates_service_and_upstream() {
         upstream2_name,
     );
     upstream_ev.parent_id = Some(service_name.to_string());
+    upstream_ev.parent_name = Some(service_name.to_string());
 
     assert_eq!(DifferV4::diff(&local, &remote, None), vec![service_ev, upstream_ev]);
 }
@@ -118,6 +119,7 @@ fn creates_non_default_upstreams() {
         upstream_name,
     );
     expected.parent_id = Some(service_name.to_string());
+    expected.parent_name = Some(service_name.to_string());
 
     assert_eq!(DifferV4::diff(&local, &remote, None), vec![expected]);
 }
@@ -141,6 +143,7 @@ fn replaces_non_default_upstreams() {
         upstream2_name,
     );
     del.parent_id = Some(service_name.to_string());
+    del.parent_name = Some(service_name.to_string());
 
     let mut create = ev(
         ResourceType::Upstream,
@@ -149,6 +152,7 @@ fn replaces_non_default_upstreams() {
         upstream1_name,
     );
     create.parent_id = Some(service_name.to_string());
+    create.parent_name = Some(service_name.to_string());
 
     assert_eq!(DifferV4::diff(&local, &remote, None), vec![del, create]);
 }
@@ -196,6 +200,7 @@ fn updates_non_default_upstreams() {
         upstream_name,
     );
     expected.parent_id = Some(service_name.to_string());
+    expected.parent_name = Some(service_name.to_string());
 
     assert_eq!(DifferV4::diff(&local, &remote, None), vec![expected]);
 }
@@ -221,6 +226,7 @@ fn deletes_non_default_upstreams() {
         upstream_name,
     );
     expected.parent_id = Some(service_name.to_string());
+    expected.parent_name = Some(service_name.to_string());
 
     assert_eq!(DifferV4::diff(&local, &remote, None), vec![expected]);
 }

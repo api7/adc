@@ -474,6 +474,7 @@ fn postprocess_sub_event(parent_name: &str, parent_id: &str, mut event: Event) -
     };
     event.resource_id = new_resource_id;
     event.parent_id = Some(parent_id.to_string());
+    event.parent_name = Some(parent_name.to_string());
     event
 }
 

@@ -372,6 +372,7 @@ mod tests {
                 error: Some(api_error(400)),
                 server: Some("s".into()),
                 confirmed: None,
+                applied_as: None,
             }])
         });
         let outcome = run(&backend, BackendType::ApisixStandalone, &service_yaml(&["a"]), Quarantine::default()).await;

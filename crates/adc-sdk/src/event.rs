@@ -99,6 +99,9 @@ pub struct Event {
     /// for nested events
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// The parent's name, for messages only. It is not part of the wire form.
+    #[serde(skip_serializing)]
+    pub parent_name: Option<String>,
 }
 
 impl Event {
@@ -114,6 +117,7 @@ impl Event {
             resource_id: resource_id.into(),
             resource_name: resource_name.into(),
             parent_id: None,
+            parent_name: None,
         }
     }
 
