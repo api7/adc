@@ -1008,6 +1008,7 @@ mod tests {
                     resource_id: "svc-1".to_string(),
                     resource_name: "svc-1".to_string(),
                     parent_id: None,
+                    parent_name: None,
                 };
 
                 let changes = ChangeSet::from_events(&[service_event]).unwrap();
@@ -1046,6 +1047,7 @@ mod tests {
                     resource_id: "svc-1".to_string(),
                     resource_name: "svc-1".to_string(),
                     parent_id: None,
+                    parent_name: None,
                 };
 
                 let changes = ChangeSet::from_events(&[service_event]).unwrap();

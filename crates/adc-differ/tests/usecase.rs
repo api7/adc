@@ -43,6 +43,7 @@ fn renames_service_with_nested_routes() {
         "Anything",
     );
     del_route1.parent_id = Some(old_service_id.clone());
+    del_route1.parent_name = Some("HTTPBIN Service".to_string());
 
     let mut del_route2 = ev(
         ResourceType::Route,
@@ -51,6 +52,7 @@ fn renames_service_with_nested_routes() {
         "Generate UUID",
     );
     del_route2.parent_id = Some(old_service_id.clone());
+    del_route2.parent_name = Some("HTTPBIN Service".to_string());
 
     let del_service = ev(
         ResourceType::Service,
@@ -98,6 +100,7 @@ fn renames_service_with_nested_routes() {
         "Anything",
     );
     create_route1.parent_id = Some(new_service_id.clone());
+    create_route1.parent_name = Some("HTTPBIN Service1".to_string());
 
     let mut create_route2 = ev(
         ResourceType::Route,
@@ -106,6 +109,7 @@ fn renames_service_with_nested_routes() {
         "Generate UUID",
     );
     create_route2.parent_id = Some(new_service_id.clone());
+    create_route2.parent_name = Some("HTTPBIN Service1".to_string());
 
     assert_eq!(
         DifferV4::diff(&local, &remote, None),

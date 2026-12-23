@@ -344,7 +344,8 @@ fn sync_reports_a_create_that_replaced_an_existing_resource_as_an_update() {
     assert!(output.contains("Sync completed: 2 applied (2 creates applied as updates), 0 failed"), "{output}");
     assert!(output.contains("success   Update service \"cli-e2e-replace\""), "{output}");
     assert!(output.contains("success   Update route \"cli-e2e-replace-route\""), "{output}");
-    assert!(output.contains("service \"cli-e2e-replace\": replaced an existing resource"), "{output}");
+    assert!(output.contains("service \"cli-e2e-replace\" ("), "{output}");
+    assert!(output.contains("): replaced an existing resource"), "{output}");
     assert_eq!(output.matches("Check label selector and resource-type filters for the replaced resources").count(), 1, "{output}");
 
     cleanup(&dir, second);

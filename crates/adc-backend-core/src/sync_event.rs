@@ -1,4 +1,4 @@
-use adc_sdk::{Event, EventType};
+use adc_sdk::{Event, EventType, ResourceType, SYNC_EVENT_SPAN_NAME};
 use opentelemetry::trace::TraceContextExt as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
@@ -25,21 +25,38 @@ pub fn put_outcome(status: u16) -> Option<EventType> {
 /// the sync has now overwritten it.
 pub fn record_applied_as(event: &Event, applied: EventType) {
     let span = tracing::Span::current();
-    span.record("adc.event.applied_as", tracing::field::debug(applied));
-    // Recording `otel.name` again has no effect once the span has been
-    // entered, so the exported span is renamed directly.
-    span.context().span().update_name(sync_event_name(
-        applied,
-        event.resource_type,
-        &event.resource_name,
-    ));
-    if event.event_type() == EventType::Create && applied == EventType::Update {
-        tracing::warn!(
-            "{} \"{}\": replaced an existing resource",
+    // A disabled `sync_event` span is never entered, which leaves its parent
+    // as the current span.
+    if span.metadata().is_some_and(|metadata| metadata.name() == SYNC_EVENT_SPAN_NAME) {
+        span.record("adc.event.applied_as", tracing::field::debug(applied));
+        // Recording `otel.name` again has no effect once the span has been
+        // entered, so the exported span is renamed directly.
+        span.context().span().update_name(sync_event_name(
+            applied,
             event.resource_type,
-            event.resource_name,
-        );
+            &event.resource_name,
+        ));
     }
+    if event.event_type() == EventType::Create && applied == EventType::Update {
+        tracing::warn!("{}", replaced_message(event));
+    }
+}
+
+/// Names the replaced resource, and the parent it belongs to, since child
+/// names are only unique within their parent.
+fn replaced_message(event: &Event) -> String {
+    let parent_type = match event.resource_type {
+        ResourceType::ConsumerCredential => ResourceType::Consumer,
+        _ => ResourceType::Service,
+    };
+    let parent = match &event.parent_name {
+        Some(name) => format!(" in {parent_type} \"{name}\""),
+        None => String::new(),
+    };
+    format!(
+        "{} \"{}\" ({}){parent}: replaced an existing resource",
+        event.resource_type, event.resource_name, event.resource_id
+    )
 }
 
 /// The exported name of a `SYNC_EVENT_SPAN_NAME` span, such as
@@ -199,7 +216,7 @@ mod tests {
         assert_eq!(fields, ["adc.event.applied_as=Update"]);
         assert_eq!(name, "Update route \"r1\"");
         assert_eq!(messages.len(), 1, "{messages:?}");
-        assert_eq!(messages[0], "route \"r1\": replaced an existing resource");
+        assert_eq!(messages[0], "route \"r1\" (r1-id): replaced an existing resource");
     }
 
     #[test]
@@ -231,6 +248,47 @@ mod tests {
             super::record_applied_as(&event, adc_sdk::EventType::Update);
         });
         assert_eq!(*fields.0.lock().unwrap(), ["adc.event.applied_as=Update"]);
+    }
+
+    /// A filter can disable the sync_event span and leave its parent as the
+    /// current span, which must keep its own name.
+    #[test]
+    fn a_disabled_sync_event_span_leaves_its_parent_name_alone() {
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder().with_simple_exporter(exporter.clone()).build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("test")));
+        let event = adc_sdk::Event::new(
+            adc_sdk::ResourceType::Route,
+            adc_sdk::EventKind::Create { new_value: serde_json::json!({}) },
+            "r1-id",
+            "r1",
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            let root = tracing::info_span!("root");
+            let _entered = root.enter();
+            super::record_applied_as(&event, adc_sdk::EventType::Update);
+        });
+        provider.force_flush().unwrap();
+        assert_eq!(exporter.get_finished_spans().unwrap()[0].name, "root");
+    }
+
+    #[test]
+    fn a_replaced_child_is_named_together_with_its_parent() {
+        let mut event = adc_sdk::Event::new(
+            adc_sdk::ResourceType::Route,
+            adc_sdk::EventKind::Create { new_value: serde_json::json!({}) },
+            "r1-id",
+            "r1",
+        );
+        event.parent_name = Some("s1".to_string());
+        assert_eq!(super::replaced_message(&event), "route \"r1\" (r1-id) in service \"s1\": replaced an existing resource");
+
+        event.resource_type = adc_sdk::ResourceType::ConsumerCredential;
+        assert_eq!(
+            super::replaced_message(&event),
+            "consumer_credential \"r1\" (r1-id) in consumer \"s1\": replaced an existing resource"
+        );
     }
 
     #[test]
