@@ -80,6 +80,25 @@ impl std::str::FromStr for ResourceType {
     }
 }
 
+/// Merge strategies for resource fields, mirroring structured-merge-diff listType semantics.
+///
+/// These four variants intentionally mirror `field_meta::FieldMeta`'s four variants
+/// one-to-one (`Map`/`ObjectMap`/`Atomic`/`Array`) — this enum is the public
+/// vocabulary consumers see, while `FieldMeta` is the internal representation
+/// carrying each variant's actual per-field data (e.g. `list_map_key`,
+/// `strip_item_fields`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldListType {
+    /// Array of objects, identity by a declared key field. nested=true triggers sub-event diffing.
+    Map,
+    /// Record<string, V> — identity by property key (e.g. plugins).
+    ObjectMap,
+    /// Treat the field as an opaque value; strip=true removes it before comparison.
+    Atomic,
+    /// Plain array whose items need individual sub-field stripping before comparison.
+    Array,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,23 +130,4 @@ mod tests {
     fn an_unrecognized_string_fails_to_parse() {
         assert_eq!("not_a_real_type".parse::<ResourceType>(), Err(()));
     }
-}
-
-/// Merge strategies for resource fields, mirroring structured-merge-diff listType semantics.
-///
-/// These four variants intentionally mirror `field_meta::FieldMeta`'s four variants
-/// one-to-one (`Map`/`ObjectMap`/`Atomic`/`Array`) — this enum is the public
-/// vocabulary consumers see, while `FieldMeta` is the internal representation
-/// carrying each variant's actual per-field data (e.g. `list_map_key`,
-/// `strip_item_fields`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FieldListType {
-    /// Array of objects, identity by a declared key field. nested=true triggers sub-event diffing.
-    Map,
-    /// Record<string, V> — identity by property key (e.g. plugins).
-    ObjectMap,
-    /// Treat the field as an opaque value; strip=true removes it before comparison.
-    Atomic,
-    /// Plain array whose items need individual sub-field stripping before comparison.
-    Array,
 }
