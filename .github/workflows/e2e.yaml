@@ -138,9 +138,6 @@ jobs:
           if [ "${{ matrix.version }}" = "dev" ]; then
             echo "BACKEND_API7_VERSION=999.999.999" >> $GITHUB_ENV
             echo "API7_DASHBOARD_IMAGE=ghcr.io/api7/api7-ee-3-integrated" >> $GITHUB_ENV
-            initial_password="Aa1!$(openssl rand -hex 24)"
-            printf '::add-mask::%s\n' "$initial_password"
-            printf 'API7_ADMIN_INITIAL_PASSWORD=%s\n' "$initial_password" >> "$GITHUB_ENV"
             {
               echo "BACKEND_API7_LICENSE<<EOLICENSE"
               echo "${{ secrets.BACKEND_API7_DEV_LICENSE }}"
@@ -149,14 +146,24 @@ jobs:
           else
             echo "BACKEND_API7_VERSION=${{ matrix.version }}" >> $GITHUB_ENV
             echo "API7_DASHBOARD_IMAGE=api7/api7-ee-3-integrated" >> $GITHUB_ENV
-            # The pinned release images use their historical factory login.
-            printf 'API7_ADMIN_INITIAL_PASSWORD=admin\n' >> "$GITHUB_ENV"
             {
               echo "BACKEND_API7_LICENSE<<EOLICENSE"
               echo "${{ secrets.BACKEND_API7_LICENSE }}"
               echo "EOLICENSE"
             } >> $GITHUB_ENV
           fi
+          case "${{ matrix.version }}" in
+            # These releases use their factory login.
+            3.8.25 | 3.9.27)
+              initial_password=admin
+              ;;
+            # Other releases reject a weak initial password.
+            *)
+              initial_password="Aa1!$(openssl rand -hex 24)"
+              printf '::add-mask::%s\n' "$initial_password"
+              ;;
+          esac
+          printf 'API7_ADMIN_INITIAL_PASSWORD=%s\n' "$initial_password" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
