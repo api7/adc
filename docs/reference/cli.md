@@ -177,7 +177,9 @@ In addition to the [common backend options](#common-backend-options):
 
 Use `--with-id` when adopting resources that were originally created outside ADC, such as resources created through a UI or the Admin API. It preserves the backend-assigned IDs in the dumped file so later syncs can update those resources in place instead of replacing them. See [Resource IDs](../guides/resource-ids.md).
 
-With the `api7ee` backend, `adc dump` exports SSL certificates with an empty `key` field, even with `--with-id`. The dump alone cannot restore SSL resources. Before restoring, retrieve the matching private key for each certificate from an authorized source or have the certificate reissued with a new key pair. In a controlled environment, confirm that each key matches its certificate and test TLS connections before switching traffic.
+For the `api7ee` and `apisix` backends, `adc dump` exports SSL certificates with an empty `key` field, even with `--with-id`. The Admin APIs omit private keys, so the dump alone cannot restore SSL resources.
+
+Before restoring, retrieve the matching private key for each certificate from an authorized source or have the certificate reissued with a new key pair. In a controlled environment, confirm that each key matches its certificate and test TLS connections before switching traffic.
 
 #### Sample Usage
 
