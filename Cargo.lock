@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "adc-backend-api7"
-version = "0.33.2"
+version = "0.34.0"
 dependencies = [
  "adc-backend-api7",
  "adc-backend-core",
@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "adc-backend-apisix"
-version = "0.33.2"
+version = "0.34.0"
 dependencies = [
  "adc-backend-apisix",
  "adc-backend-core",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "adc-backend-apisix-standalone"
-version = "0.33.2"
+version = "0.34.0"
 dependencies = [
  "adc-backend-apisix",
  "adc-backend-apisix-standalone",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "adc-backend-core"
-version = "0.33.2"
+version = "0.34.0"
 dependencies = [
  "adc-sdk",
  "axum",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "adc-cli"
-version = "0.33.2"
+version = "0.34.0"
 dependencies = [
  "adc-backend-api7",
  "adc-backend-apisix",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "adc-controller"
-version = "0.33.2"
+version = "0.34.0"
 dependencies = [
  "adc-backend-api7",
  "adc-backend-apisix",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "adc-converter-openapi"
-version = "0.33.2"
+version = "0.34.0"
 dependencies = [
  "adc-sdk",
  "log",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "adc-differ"
-version = "0.33.2"
+version = "0.34.0"
 dependencies = [
  "adc-sdk",
  "proptest",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "adc-sdk"
-version = "0.33.2"
+version = "0.34.0"
 dependencies = [
  "async-trait",
  "jiff 1.1.1",
