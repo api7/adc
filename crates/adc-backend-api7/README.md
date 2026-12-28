@@ -15,8 +15,8 @@
 | 3.6.x    | ⚠️ Deprecated ([dropped from 0.33.0, no longer tested](https://github.com/api7/adc/issues/676)) |
 | 3.7.x    | ⚠️ Deprecated ([dropped from 0.33.0, no longer tested](https://github.com/api7/adc/issues/676)) |
 | 3.8.25   | ✅                                                                                               |
-| 3.9.25   | ✅                                                                                               |
-| 3.10.11  | ✅                                                                                               |
+| 3.9.27   | ✅                                                                                               |
+| 3.10.13  | ✅                                                                                               |
 
 ## Cascaded deletes
 

@@ -130,7 +130,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [3.8.25, 3.9.25, 3.10.11, dev]
+        version: [3.8.25, 3.9.27, 3.10.13, dev]
     steps:
       - name: Determine API7 image and license
         run: |
