@@ -18,8 +18,8 @@ pub struct CrateTexts {
     pub notices: Vec<Text>,
     /// Comments with a copyright line that is in none of the files above.
     pub comments: Vec<Text>,
-    /// Whether a license file lies in the root directory. Deeper ones belong to code the
-    /// crate copied from elsewhere.
+    /// Whether a license file in the root directory has a license text. Deeper ones belong to
+    /// code the crate copied from elsewhere.
     pub covers_crate: bool,
 }
 
@@ -36,6 +36,13 @@ static NOT_A_TEXT: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)\.(rs|py|sh|ya?ml|toml|json|html|css|js)$"));
 static SOURCE_FILE: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\.(rs|c|cc|h|S|s|asm|inc|inl|pl|proto)$"));
+/// Wording of the licenses themselves. A file without it, such as one that only says "MIT",
+/// refers to a license and does not contain it.
+static GRANT: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)permission is (hereby )?granted|permission to use, copy|redistribution and use|terms and conditions for use|licensed under the apache license|free and unencumbered software|creative commons legal code|mozilla public license version 2\.0|community data license agreement|unicode license v3",
+    )
+});
 static NOT_SHIPPED: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)^(tests?|benches|examples|fuzz|coverage|target|\.git|\.github)$|_test\.[a-z]+$")
 });
@@ -47,7 +54,7 @@ static COPYRIGHT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NOT_A_HOLDER: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)copyright (notice|owner|holder|license|statement|law|and permission)|[\[{<](yyyy|year)[\]}>]",
+        r"(?i)copyright (notice|owner|holder|license|statement|law|assignment|and permission)|[\[{<](yyyy|year)[\]}>]",
     )
 });
 
@@ -150,7 +157,9 @@ pub fn collect(dir: &Path) -> Result<CrateTexts, String> {
         if body.trim().is_empty() {
             continue;
         }
-        texts.covers_crate |= is_license && parents.len() == usize::from(in_license_dir);
+        texts.covers_crate |= is_license
+            && parents.len() == usize::from(in_license_dir)
+            && GRANT.is_match(&squeeze(&body));
         let squeezed = squeeze(&body);
         if known.contains(&squeezed) {
             continue;
@@ -207,10 +216,31 @@ mod tests {
             ("© 2020 Jane Doe", Some("© 2020 Jane Doe")),
             ("Copyright [yyyy] [name of copyright owner]", None),
             ("Copyright (c) <year> <copyright holders>", None),
+            (
+                "copyright assignment is required to contribute to the project.",
+                None,
+            ),
             ("the above copyright notice and the 2020 list", None),
         ] {
             assert_eq!(copyright_line(line), expected, "{line}");
         }
+    }
+
+    #[test]
+    fn a_bare_reference_is_no_license_text() {
+        let dir = std::env::temp_dir().join(format!("adc-license-texts-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let covers = |text: &str| {
+            fs::write(dir.join("LICENSE"), text).unwrap();
+            collect(&dir).unwrap().covers_crate
+        };
+        let (reference, full) = (
+            covers("MIT"),
+            covers("MIT License\n\nPermission is hereby\ngranted, free of charge"),
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(!reference);
+        assert!(full);
     }
 
     #[test]

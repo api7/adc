@@ -7,7 +7,7 @@ use std::path::Path;
 use regex::Regex;
 
 use crate::Entry;
-use crate::exceptions::{MUSL, MUSL_VERSION};
+use crate::exceptions::{LIBUNWIND, MUSL, MUSL_VERSION};
 use crate::texts::Text;
 
 /// Libraries that live in the rust-lang/rust repository. The section about in-tree files covers them.
@@ -56,6 +56,44 @@ fn compact(text: &str) -> String {
     lines.join("\n").trim_end().to_string()
 }
 
+/// The text after `registry/<hash>/<library>-` in every source path of a library file. The
+/// version is at the start of it, but often without a separator behind it.
+fn source_paths(rlib: &[u8]) -> Vec<(String, String)> {
+    let path = regex::bytes::Regex::new(
+        r"(?-u)[/\\](?:registry[/\\](?:src[/\\])?[^/\\\x00]{1,64}|rust[/\\]deps)[/\\]([A-Za-z0-9_-]+?)-(\d+\.\d+\.\d+[A-Za-z0-9.+-]*)",
+    )
+    .expect("valid pattern");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    path.captures_iter(rlib)
+        .map(|c| (text(&c[1]).replace('-', "_"), text(&c[2])))
+        .collect()
+}
+
+/// The entries that belong to the version in `paths`, or all of them when no path is known.
+fn linked_versions(
+    library: &str,
+    entries: Vec<Entry>,
+    paths: &BTreeSet<(String, String)>,
+) -> Result<Vec<Entry>, String> {
+    let mut versions = BTreeSet::new();
+    for (_, tail) in paths.iter().filter(|(name, _)| name == library) {
+        // The longest match, so that 1.0.1 does not match 1.0.10.
+        let version = entries
+            .iter()
+            .map(|entry| entry.version.as_str())
+            .filter(|version| tail.starts_with(version))
+            .max_by_key(|version| version.len())
+            .ok_or_else(|| {
+                format!("the standard library contains {library} {tail}, but the toolchain has no notice for it")
+            })?;
+        versions.insert(version.to_string());
+    }
+    Ok(entries
+        .into_iter()
+        .filter(|entry| versions.is_empty() || versions.contains(&entry.version))
+        .collect())
+}
+
 /// The entries of all versions of `library` in one of the COPYRIGHT files of the toolchain.
 fn dependency_entries(html: &str, library: &str, rust: &str) -> Vec<Entry> {
     let title = Regex::new(r"^\S+ ([A-Za-z0-9_-]+?)-(\d[^<]*)</h3>").expect("valid pattern");
@@ -93,7 +131,7 @@ fn dependency_entries(html: &str, library: &str, rust: &str) -> Vec<Entry> {
         .collect()
 }
 
-pub fn entries(sysroot: &Path, target: &str, rust: &str) -> Result<Vec<Entry>, String> {
+pub fn entries(sysroot: &Path, target: &str, rust: &str, llvm: &str) -> Result<Vec<Entry>, String> {
     let read =
         |path: &Path| fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
     let docs = sysroot.join("share/doc/rust");
@@ -136,16 +174,21 @@ pub fn entries(sysroot: &Path, target: &str, rust: &str) -> Result<Vec<Entry>, S
 
     let libraries_dir = sysroot.join("lib/rustlib").join(target).join("lib");
     let mut libraries = BTreeSet::new();
+    let mut paths = BTreeSet::new();
     for file in fs::read_dir(&libraries_dir)
         .map_err(|e| format!("{}: {e}. Is the target installed?", libraries_dir.display()))?
     {
-        let name = file.map_err(|e| e.to_string())?.file_name();
+        let file = file.map_err(|e| e.to_string())?;
+        let name = file.file_name();
         if let Some((name, _)) = name
             .to_string_lossy()
             .strip_suffix(".rlib")
             .and_then(|name| name.strip_prefix("lib")?.rsplit_once('-'))
         {
             libraries.insert(name.to_string());
+            let bytes =
+                fs::read(file.path()).map_err(|e| format!("{}: {e}", file.path().display()))?;
+            paths.extend(source_paths(&bytes));
         }
     }
     if !libraries.contains("std") {
@@ -155,11 +198,17 @@ pub fn entries(sysroot: &Path, target: &str, rust: &str) -> Result<Vec<Entry>, S
         if IN_TREE.contains(&name.as_str()) {
             continue;
         }
-        // Some libraries are only listed among the dependencies of the whole toolchain.
+        // The notices of the library do not always have the version that is linked, those of
+        // the whole toolchain do.
         let mut found = dependency_entries(&library, &name, rust);
-        if found.is_empty() {
-            found = dependency_entries(&toolchain, &name, rust);
+        if found.is_empty() || paths.iter().any(|(library, _)| *library == name) {
+            for entry in dependency_entries(&toolchain, &name, rust) {
+                if !found.iter().any(|known| known.version == entry.version) {
+                    found.push(entry);
+                }
+            }
         }
+        let found = linked_versions(&name, found, &paths)?;
         if found.is_empty() {
             return Err(format!(
                 "{name} is part of the standard library, but the toolchain has no notice for it"
@@ -191,6 +240,25 @@ pub fn entries(sysroot: &Path, target: &str, rust: &str) -> Result<Vec<Entry>, S
             }],
             ..Entry::default()
         });
+        let unwind = libraries_dir.join("self-contained/libunwind.a");
+        if !unwind.exists() {
+            return Err(format!(
+                "{} is gone; check what the target links instead of LLVM libunwind",
+                unwind.display()
+            ));
+        }
+        entries.push(Entry {
+            name: "LLVM libunwind".into(),
+            version: llvm.into(),
+            license: "Apache-2.0 WITH LLVM-exception".into(),
+            inside: Some(format!("Rust standard library {rust}")),
+            licenses: vec![Text {
+                source: "https://github.com/llvm/llvm-project/blob/main/libunwind/LICENSE.TXT"
+                    .into(),
+                body: LIBUNWIND.trim_end().into(),
+            }],
+            ..Entry::default()
+        });
     }
     Ok(entries)
 }
@@ -218,5 +286,26 @@ mod tests {
             entry.licenses[0].body,
             "Copyright (c) 2014 A\n\n  \"AS IS\""
         );
+    }
+
+    #[test]
+    fn picks_the_linked_version_of_a_library() {
+        let rlib = b"\0/cargo/registry/25cdd57fae9f0462/object-0.39.1library/std\0C:\\cargo\\registry\\25cdd57fae9f0462\\cfg-if-1.0.4\\src";
+        let paths: BTreeSet<_> = source_paths(rlib).into_iter().collect();
+        let picked = |library: &str, versions: &[&str]| {
+            let entries = versions.iter().map(|version| Entry {
+                version: version.to_string(),
+                ..Entry::default()
+            });
+            linked_versions(library, entries.collect(), &paths)
+                .map(|found| found.into_iter().map(|e| e.version).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            picked("object", &["0.40.0", "0.39.1", "0.39.10"]).unwrap(),
+            ["0.39.1"]
+        );
+        assert_eq!(picked("cfg_if", &["1.0.4", "1.0.5"]).unwrap(), ["1.0.4"]);
+        assert_eq!(picked("adler2", &["2.0.1"]).unwrap(), ["2.0.1"]);
+        assert!(picked("object", &["0.40.0"]).is_err());
     }
 }

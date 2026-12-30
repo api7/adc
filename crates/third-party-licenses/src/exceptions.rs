@@ -23,10 +23,49 @@ pub struct Embedded {
     pub text: &'static str,
 }
 
+/// The `NOTICE` file of the upstream repository, for a crate published without it. Bound to
+/// the version like `MissingText`.
+pub struct MissingNotice {
+    pub krate: &'static str,
+    pub version: &'static str,
+    pub source: &'static str,
+    pub text: &'static str,
+}
+
+/// The Unicode license, with the copyright years of one Unicode version.
+macro_rules! unicode_license {
+    ($year:literal) => {
+        concat!(
+            "UNICODE LICENSE V3\n\nCOPYRIGHT AND PERMISSION NOTICE\n\nCopyright © 1991-",
+            $year,
+            " Unicode, Inc.\n\n",
+            include_str!("../texts/unicode-terms.txt")
+        )
+    };
+}
+
+/// Unicode data with the `evidence` of its version.
+macro_rules! unicode_data {
+    ($inside:literal, $file:literal, $evidence:literal, $year:literal) => {
+        Embedded {
+            name: "Unicode Character Database",
+            license: "Unicode-3.0",
+            inside: $inside,
+            evidence: ($file, $evidence),
+            copyright: None,
+            source: "https://www.unicode.org/license.txt",
+            text: unicode_license!($year),
+        }
+    };
+}
+
 pub const APACHE_2_0: &str = include_str!("../texts/apache-2.0.txt");
 pub const MUSL: &str = include_str!("../texts/musl.txt");
 /// The musl release `texts/musl.txt` comes from, as `libc.a` of the Rust toolchain reports it.
 pub const MUSL_VERSION: &str = "1.2.5";
+
+/// LLVM libunwind, which the musl targets link from `libunwind.a` of the Rust toolchain.
+pub const LIBUNWIND: &str = include_str!("../texts/libunwind.txt");
 
 const KUBE: (&str, &str) = (
     "https://github.com/kube-rs/kube/blob/main/LICENSE",
@@ -93,6 +132,25 @@ pub const MISSING_TEXTS: &[MissingText] = &[
     missing("opentelemetry_sdk", "0.33.1", "Apache-2.0", OPENTELEMETRY),
     missing("uuid-simd", "0.8.0", "MIT", NUGINE_SIMD),
     missing("vsimd", "0.8.0", "MIT", NUGINE_SIMD),
+];
+
+pub const MISSING_NOTICES: &[MissingNotice] = &[
+    MissingNotice {
+        krate: "aws-lc-rs",
+        version: "1.18.0",
+        source: "https://github.com/aws/aws-lc-rs/blob/main/NOTICE",
+        text: "AWS Libcrypto for Rust\n\
+               Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.\n\n\
+               Based on ring\n\
+               Copyright Brian Smith",
+    },
+    MissingNotice {
+        krate: "aws-lc-sys",
+        version: "0.44.0",
+        source: "https://github.com/aws/aws-lc/blob/v5.5.0/NOTICE",
+        text: "AWS-LC\n\
+               Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.",
+    },
 ];
 
 pub const EMBEDDED: &[Embedded] = &[
@@ -184,7 +242,10 @@ pub const EMBEDDED: &[Embedded] = &[
         name: "Kubernetes API definitions",
         license: "Apache-2.0",
         inside: "k8s-openapi",
-        evidence: ("README.md", "Kubernetes"),
+        evidence: (
+            "src/v1_37/api/core/v1/pod.rs",
+            "Generated from definition io.k8s.api.core.v1.Pod",
+        ),
         copyright: Some("The Kubernetes Authors"),
         source: "https://github.com/kubernetes/kubernetes/blob/master/LICENSE",
         text: APACHE_2_0,
@@ -228,18 +289,45 @@ pub const EMBEDDED: &[Embedded] = &[
         source: "https://github.com/mgeisler/textwrap/blob/main/LICENSE",
         text: include_str!("../texts/textwrap.txt"),
     },
+    // The years are those in the data files of the Unicode version.
+    unicode_data!(
+        "pest",
+        "src/unicode/category.rs",
+        "Unicode version: 18.0.0",
+        "2026"
+    ),
+    unicode_data!(
+        "regex-automata",
+        "src/util/unicode_data/perl_word.rs",
+        "Unicode version: 16.0.0",
+        "2024"
+    ),
+    unicode_data!(
+        "ucd-trie",
+        "src/general_category.rs",
+        "Unicode version: 18.0.0",
+        "2026"
+    ),
+    unicode_data!(
+        "unicode-general-category",
+        "src/lib.rs",
+        "UNICODE_VERSION: (u64, u64, u64) = (16, 0, 0)",
+        "2024"
+    ),
+    unicode_data!(
+        "unicode-width",
+        "src/tables.rs",
+        "UNICODE_VERSION: (u8, u8, u8) = (17, 0, 0)",
+        "2025"
+    ),
     Embedded {
-        name: "Unicode Character Database",
-        license: "Unicode-3.0",
-        inside: "unicode-width",
-        // The copyright year in the text is the year of this Unicode version.
-        evidence: (
-            "src/tables.rs",
-            "UNICODE_VERSION: (u8, u8, u8) = (17, 0, 0)",
-        ),
+        name: "hyper-tls",
+        license: "MIT OR Apache-2.0",
+        inside: "hyper-rustls",
+        evidence: ("src/stream.rs", "Copied from hyperium/hyper-tls#62e3376"),
         copyright: None,
-        source: "https://www.unicode.org/license.txt",
-        text: include_str!("../texts/unicode.txt"),
+        source: "https://github.com/hyperium/hyper-tls/blob/master/LICENSE-MIT",
+        text: include_str!("../texts/hyper-tls.txt"),
     },
     Embedded {
         name: "zmij (C++)",

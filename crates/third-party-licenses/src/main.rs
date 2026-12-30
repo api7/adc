@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
-use exceptions::{APACHE_2_0, EMBEDDED, Embedded, MISSING_TEXTS, MissingText};
+use exceptions::{
+    APACHE_2_0, EMBEDDED, Embedded, MISSING_NOTICES, MISSING_TEXTS, MissingNotice, MissingText,
+};
 use serde_json::Value;
 use texts::{Text, copyright_line};
 
@@ -134,6 +136,7 @@ fn dependencies(cargo: &str, target: &str) -> Result<BTreeSet<String>, String> {
 fn package_entry(
     package: &Package,
     missing_texts: &[MissingText],
+    missing_notices: &[MissingNotice],
     errors: &mut Vec<String>,
 ) -> Result<Entry, String> {
     let id = package.id();
@@ -164,6 +167,21 @@ fn package_entry(
             package.license
         )),
         None => {}
+    }
+    if let Some(notice) = missing_notices
+        .iter()
+        .find(|e| e.krate == package.name && e.version == package.version)
+    {
+        if texts.notices.iter().any(|text| text.source == "NOTICE") {
+            errors.push(format!("{id} has a NOTICE, remove it from MISSING_NOTICES"));
+        }
+        texts.notices.insert(
+            0,
+            Text {
+                source: notice.source.into(),
+                body: notice.text.into(),
+            },
+        );
     }
     Ok(Entry {
         name: package.name.clone(),
@@ -216,13 +234,21 @@ fn embedded_entries(
 fn unused_exceptions(
     everywhere: &BTreeSet<String>,
     missing_texts: &[MissingText],
+    missing_notices: &[MissingNotice],
     embedded: &[Embedded],
 ) -> Vec<String> {
     let missing = missing_texts
         .iter()
-        .map(|e| format!("{} {}", e.krate, e.version))
-        .filter(|id| !everywhere.contains(id))
-        .map(|id| format!("{id} is in MISSING_TEXTS, but adc does not depend on it"));
+        .map(|e| ("MISSING_TEXTS", e.krate, e.version))
+        .chain(
+            missing_notices
+                .iter()
+                .map(|e| ("MISSING_NOTICES", e.krate, e.version)),
+        )
+        .filter(|(_, krate, version)| !everywhere.contains(&format!("{krate} {version}")))
+        .map(|(table, krate, version)| {
+            format!("{krate} {version} is in {table}, but adc does not depend on it")
+        });
     let embedded = embedded
         .iter()
         .filter(|e| {
@@ -289,6 +315,7 @@ fn render(target: &str, entries: &[Entry]) -> String {
             .flat_map(|text| text.body.lines())
             .filter_map(copyright_line)
         {
+            let line = line.strip_prefix("Copyright: ").unwrap_or(line);
             if !copyrights.contains(&line) {
                 copyrights.push(line);
             }
@@ -336,8 +363,18 @@ fn generate(target: Option<String>) -> Result<String, String> {
 
     let packages = packages(&cargo)?;
     let shipped = dependencies(&cargo, &target)?;
-    let mut errors = unused_exceptions(&dependencies(&cargo, "all")?, MISSING_TEXTS, EMBEDDED);
-    let mut entries = rust_std::entries(Path::new(sysroot.trim()), &target, info("release: ")?)?;
+    let mut errors = unused_exceptions(
+        &dependencies(&cargo, "all")?,
+        MISSING_TEXTS,
+        MISSING_NOTICES,
+        EMBEDDED,
+    );
+    let mut entries = rust_std::entries(
+        Path::new(sysroot.trim()),
+        &target,
+        info("release: ")?,
+        info("LLVM version: ")?,
+    )?;
     let shipped = shipped
         .iter()
         .map(|id| {
@@ -348,7 +385,12 @@ fn generate(target: Option<String>) -> Result<String, String> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     for package in &shipped {
-        entries.push(package_entry(package, MISSING_TEXTS, &mut errors)?);
+        entries.push(package_entry(
+            package,
+            MISSING_TEXTS,
+            MISSING_NOTICES,
+            &mut errors,
+        )?);
     }
     entries.extend(embedded_entries(EMBEDDED, &shipped, &mut errors));
     for entry in &mut entries {
