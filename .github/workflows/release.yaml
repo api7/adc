@@ -128,11 +128,18 @@ jobs:
           objcopy --strip-debug --strip-unneeded "$BIN_DIR/adc"
           objcopy --add-gnu-debuglink="$BIN_DIR/adc.debug" "$BIN_DIR/adc"
 
+      # See crates/third-party-licenses/README.md.
+      - name: Generate license files
+        shell: bash
+        run: |
+          cargo run --locked -p third-party-licenses -- --output target/release/THIRD_PARTY_LICENSES
+          cp LICENSE target/release/
+
       - name: Compress adc
         run: |
           mkdir -p release
           BIN_DIR=target/release
-          tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
+          tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc LICENSE THIRD_PARTY_LICENSES
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.debug
 
       - name: Upload adc artifact
@@ -226,11 +233,18 @@ jobs:
           objcopy --strip-debug --strip-unneeded "$BIN_DIR/adc"
           objcopy --add-gnu-debuglink="$BIN_DIR/adc.debug" "$BIN_DIR/adc"
 
+      # See crates/third-party-licenses/README.md.
+      - name: Generate license files
+        shell: bash
+        run: |
+          cargo run --locked -p third-party-licenses -- --target ${{ matrix.target }} --output target/${{ matrix.target }}/release/THIRD_PARTY_LICENSES
+          cp LICENSE target/${{ matrix.target }}/release/
+
       - name: Compress adc
         run: |
           mkdir -p release
           BIN_DIR=target/${{ matrix.target }}/release
-          tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_musl_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
+          tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_musl_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc LICENSE THIRD_PARTY_LICENSES
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_linux_musl_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.debug
 
       - name: Upload adc artifact
@@ -321,12 +335,19 @@ jobs:
       - name: Build adc-cli
         run: cargo auditable build --release --locked -p adc-cli
 
+      # See crates/third-party-licenses/README.md.
+      - name: Generate license files
+        shell: bash
+        run: |
+          cargo run --locked -p third-party-licenses -- --output target/release/THIRD_PARTY_LICENSES
+          cp LICENSE target/release/
+
       - name: Compress adc
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release | Out-Null
           $binDir = "target/release"
-          Compress-Archive -Path "$binDir/adc.exe" -DestinationPath "release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}.zip"
+          Compress-Archive -Path "$binDir/adc.exe", "$binDir/LICENSE", "$binDir/THIRD_PARTY_LICENSES" -DestinationPath "release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}.zip"
           Compress-Archive -Path "$binDir/adc.pdb" -DestinationPath "release/adc_${{ env.RELEASE_VERSION }}_windows_${{ matrix.arch }}_debuginfo.zip"
 
       - name: Upload adc artifact
@@ -375,11 +396,18 @@ jobs:
           dsymutil "$BIN_DIR/adc" -o "$BIN_DIR/adc.dSYM"
           strip -S "$BIN_DIR/adc"
 
+      # See crates/third-party-licenses/README.md.
+      - name: Generate license files
+        shell: bash
+        run: |
+          cargo run --locked -p third-party-licenses -- --target ${{ matrix.target }} --output target/${{ matrix.target }}/release/THIRD_PARTY_LICENSES
+          cp LICENSE target/${{ matrix.target }}/release/
+
       - name: Compress adc
         run: |
           mkdir -p release
           BIN_DIR=target/${{ matrix.target }}/release
-          tar -czf release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc
+          tar -czf release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}.tar.gz -C "$BIN_DIR" adc LICENSE THIRD_PARTY_LICENSES
           tar -czf release/adc_${{ env.RELEASE_VERSION }}_darwin_${{ matrix.arch }}_debuginfo.tar.gz -C "$BIN_DIR" adc.dSYM
 
       - name: Upload adc artifact
@@ -419,6 +447,21 @@ jobs:
           pattern: adc_*
           merge-multiple: true
           path: release
+      - name: Check license files
+        run: |
+          for archive in release/adc_*; do
+            case "$archive" in *_debuginfo.*) continue ;; esac
+            dir="archives/$(basename "$archive")"
+            mkdir -p "$dir"
+            case "$archive" in
+              *.zip) unzip -q "$archive" -d "$dir" ;;
+              *) tar -xzf "$archive" -C "$dir" ;;
+            esac
+            # The Windows runners check files out with CRLF line endings.
+            diff --strip-trailing-cr LICENSE "$dir/LICENSE"
+          done
+          test "$(ls archives | wc -l)" -eq 8
+          python3 scripts/check-licenses.py archives/*
       - name: Build packages
         id: build
         run: |

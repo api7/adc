@@ -38,3 +38,22 @@ jobs:
         - registry: ghcr.io
           username: '${{ github.actor }}'
           password: '${{ secrets.GITHUB_TOKEN }}'
+
+  licenses:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the license file in the image
+        run: |
+          docker build -t adc-licenses .
+          container=$(docker create adc-licenses)
+          mkdir image
+          docker cp "$container:/adc" image/
+          docker cp "$container:/usr/share/licenses/adc/THIRD_PARTY_LICENSES" image/
+          docker rm "$container"
+          test "$(stat -c %a image/THIRD_PARTY_LICENSES)" = 644
+          python3 scripts/check-licenses.py image

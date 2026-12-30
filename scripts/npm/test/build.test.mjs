@@ -33,6 +33,8 @@ test('build writes one package per platform and a main package pinned to them', 
     const binary = path.join(out, p.key, 'bin', p.binary);
     assert.match(fs.readFileSync(binary, 'utf8'), /^#!\/bin\/sh/);
     assert.equal(fs.statSync(binary).mode & 0o111, 0o111, `${p.key} is executable`);
+    assert.ok(pkg.files.includes('THIRD_PARTY_LICENSES'));
+    assert.equal(fs.readFileSync(path.join(out, p.key, 'THIRD_PARTY_LICENSES'), 'utf8'), 'licenses');
   }
 });
 

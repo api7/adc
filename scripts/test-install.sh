@@ -26,7 +26,8 @@ if [ -n "$out" ]; then
   dir=$(mktemp -d)
   printf '#!/bin/sh\n' > "$dir/adc"
   chmod +x "$dir/adc"
-  tar -czf "$out" -C "$dir" adc
+  touch "$dir/LICENSE" "$dir/THIRD_PARTY_LICENSES"
+  tar -czf "$out" -C "$dir" adc LICENSE THIRD_PARTY_LICENSES
 fi
 EOF
 cat > "$work/shim/uname" <<'EOF'

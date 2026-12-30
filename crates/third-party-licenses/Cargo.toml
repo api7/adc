@@ -1,0 +1,10 @@
+[package]
+name = "third-party-licenses"
+description = "Generates the THIRD_PARTY_LICENSES file shipped with the adc binary"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex = { workspace = true }
+serde_json = { workspace = true }

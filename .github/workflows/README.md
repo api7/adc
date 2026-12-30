@@ -6,14 +6,20 @@ Only the release related workflows are described here.
 
 `release.yaml` runs on every push to `main` and decides by itself whether the version needs a release, see [Cutting a release](#cutting-a-release). The build jobs upload their archives as workflow artifacts, and the `draft-release` job turns them into a draft GitHub release. See [Immutable releases](#immutable-releases).
 
-| Implementation | Archive name | Binary inside |
+| Implementation | Archive name | Files inside |
 |---|---|---|
-| Rust | `adc_<version>_<os>_<arch>.{tar.gz,zip}` | `adc` |
+| Rust | `adc_<version>_<os>_<arch>.{tar.gz,zip}` | `adc` (`adc.exe` on Windows), `LICENSE`, `THIRD_PARTY_LICENSES` |
 | Rust debug info | `adc_<version>_<os>_<arch>_debuginfo.{tar.gz,zip}` | `adc.debug` (Linux), `adc.dSYM` (macOS), `adc.pdb` (Windows) |
 
 - `<os>` is `linux`, `linux_musl`, `darwin` or `windows`, `<arch>` is `amd64` or `arm64`. `linux_musl` is the static musl build described in [Linux musl static binary](#linux-musl-static-binary), the `linux` archives are the glibc build.
 - The `check-release` job is the only place that decides the version. It runs `cargo metadata` and reads the version of `adc-cli`, which inherits it from `[workspace.package]` in `Cargo.toml`, so bump that first. Every other job takes it from the job's `version` output. The release tag is `v<version>`. The job runs on `ubuntu-latest` because it needs `cargo`, which `ubuntu-slim` does not have.
 - Pull requests with the `test/build` label build the same archives and upload them as workflow artifacts. They never create a release, `draft-release` only runs for pushes.
+
+### License files
+
+- Every build generates `THIRD_PARTY_LICENSES` for its target with [`crates/third-party-licenses`](../../crates/third-party-licenses/README.md), which explains what to do when the generation fails. The archives have it next to the binary, the Docker image has it in `/usr/share/licenses/adc/`.
+- `scripts/check-licenses.py` compares the file with the crates whose source paths are in the built binary. The `licenses` job in `docker.yaml` runs it for the image, the `npm-packages` job for every archive.
+- The `Unit Test` workflow generates the file for all release targets, so a dependency update without a license text fails in its pull request and not in the release.
 
 ### Linux glibc floor
 

@@ -10,6 +10,7 @@ members = [
   "crates/adc-converter-openapi",
   "crates/adc-cli",
   "crates/adc-controller",
+  "crates/third-party-licenses",
 ]
 
 [workspace.package]

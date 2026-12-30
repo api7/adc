@@ -27,6 +27,14 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run unit tests
         run: cargo test --workspace
+      # The release builds only run for a new version, so a dependency update that lacks a
+      # license text on another platform has to fail here.
+      - name: Generate license files for all release targets
+        run: |
+          for target in {x86_64,aarch64}-{unknown-linux-gnu,unknown-linux-musl,pc-windows-msvc,apple-darwin}; do
+            rustup target add "$target"
+            cargo run --locked -p third-party-licenses -- --target "$target" --output THIRD_PARTY_LICENSES
+          done
 
   install-script:
     runs-on: ubuntu-latest

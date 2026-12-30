@@ -7,7 +7,7 @@
 | Package | Contents |
 |---|---|
 | `@api7/adc` | A Node.js launcher, `install.js` and the list of platform packages in `optionalDependencies`. |
-| `@api7/adc.<platform>` | The binary for one platform, `os`, `cpu` and, on Linux, `libc` restrict where npm installs it. |
+| `@api7/adc.<platform>` | The binary for one platform, `os`, `cpu` and, on Linux, `libc` restrict where npm installs it. It includes the `THIRD_PARTY_LICENSES` file of the archive. |
 
 The platforms are `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-x64`, `darwin-arm64`, `win32-x64` and `win32-arm64`. [`adc/lib/platform.js`](adc/lib/platform.js) is the only list of them. The launcher, `install.js` and the build script all read it, so adding a platform means adding one entry there, plus the archive in the release workflow.
 
@@ -29,7 +29,7 @@ pnpm 11 fails `pnpm add` with `ERR_PNPM_IGNORED_BUILDS` while the build script o
 node scripts/npm/build-packages.mjs --version <version> --assets <directory with the archives> --out <directory> [--checksums SHA256SUMS] [--asset-version <version in the archive names>]
 ```
 
-The script reads `adc_<asset version>_<platform>.<tar.gz|zip>` for every platform, checks the SHA-256 sums when `--checksums` is given, extracts the binary and writes one directory per package. It prints the directories, platform packages first and the main package last. It needs `tar` and `unzip`.
+The script reads `adc_<asset version>_<platform>.<tar.gz|zip>` for every platform, checks the SHA-256 sums when `--checksums` is given, extracts the binary and `THIRD_PARTY_LICENSES` and writes one directory per package. It prints the directories, platform packages first and the main package last. It needs `tar` and `unzip`.
 
 The version has to be semver. Release workflow runs for pull requests use `0.0.0-pr.<number>` while their archives are named `pr-<number>`, which is what `--asset-version` is for.
 

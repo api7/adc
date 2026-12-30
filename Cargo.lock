@@ -3639,6 +3639,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "third-party-licenses"
+version = "0.34.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "thiserror"
 version = "2.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"

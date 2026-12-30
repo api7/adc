@@ -11,6 +11,8 @@ import { parseArgs } from 'node:util';
 
 const require = createRequire(import.meta.url);
 const root = path.dirname(fileURLToPath(import.meta.url));
+// Next to the binary in every release archive.
+const THIRD_PARTY = 'THIRD_PARTY_LICENSES';
 const LICENSE = path.join(root, '..', '..', 'LICENSE');
 const { NAME, PLATFORMS } = require('./adc/lib/platform.js');
 
@@ -31,23 +33,24 @@ function readChecksums(file) {
   return sums;
 }
 
-function extractBinary(archive, platform, into) {
+function extractFiles(archive, platform, into) {
   fs.mkdirSync(into, { recursive: true });
   if (platform.archive === 'zip') {
-    execFileSync('unzip', ['-o', '-q', archive, platform.binary, '-d', into]);
+    execFileSync('unzip', ['-o', '-q', archive, platform.binary, THIRD_PARTY, '-d', into]);
   } else {
-    execFileSync('tar', ['-xzf', archive, '-C', into, platform.binary]);
+    execFileSync('tar', ['-xzf', archive, '-C', into, platform.binary, THIRD_PARTY]);
   }
-  const binary = path.join(into, platform.binary);
-  if (!fs.existsSync(binary)) throw new Error(`${archive} does not contain ${platform.binary}`);
-  return binary;
+  for (const file of [platform.binary, THIRD_PARTY]) {
+    if (!fs.existsSync(path.join(into, file))) throw new Error(`${archive} does not contain ${file}`);
+  }
+  return into;
 }
 
 function writeJson(file, value) {
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-function writePlatformPackage(out, platform, version, binary) {
+function writePlatformPackage(out, platform, version, extracted) {
   const dir = path.join(out, platform.key);
   fs.mkdirSync(dir, { recursive: true });
   writeJson(path.join(dir, 'package.json'), {
@@ -60,7 +63,7 @@ function writePlatformPackage(out, platform, version, binary) {
     os: [platform.os],
     cpu: [platform.cpu],
     ...(platform.libc ? { libc: [platform.libc] } : {}),
-    files: ['bin'],
+    files: ['bin', THIRD_PARTY],
     publishConfig: { access: 'public' },
   });
   fs.writeFileSync(
@@ -68,11 +71,12 @@ function writePlatformPackage(out, platform, version, binary) {
     `# ${platform.name}\n\nThe ${platform.key} binary of [${NAME}](https://www.npmjs.com/package/${NAME}). Install ${NAME} instead of this package.\n`,
   );
   fs.copyFileSync(LICENSE, path.join(dir, 'LICENSE'));
-  if (binary) {
+  if (extracted) {
     fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
     const target = path.join(dir, 'bin', platform.binary);
-    fs.copyFileSync(binary, target);
+    fs.copyFileSync(path.join(extracted, platform.binary), target);
     fs.chmodSync(target, 0o755);
+    fs.copyFileSync(path.join(extracted, THIRD_PARTY), path.join(dir, THIRD_PARTY));
   }
   return dir;
 }
@@ -127,8 +131,8 @@ function build({ version, assetVersion, assets, out, checksums }) {
       if (sums) {
         if (sums.get(name) !== sha256(archive)) throw new Error(`Checksum mismatch for ${name}`);
       }
-      const binary = extractBinary(archive, platform, path.join(work, platform.key));
-      return writePlatformPackage(out, platform, version, binary);
+      const extracted = extractFiles(archive, platform, path.join(work, platform.key));
+      return writePlatformPackage(out, platform, version, extracted);
     });
     // The main package goes last, it is the one users install.
     return [...dirs, writeMainPackage(out, version)];
