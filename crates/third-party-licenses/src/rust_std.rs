@@ -56,11 +56,11 @@ fn compact(text: &str) -> String {
     lines.join("\n").trim_end().to_string()
 }
 
-/// The text after `registry/<hash>/<library>-` in every source path of a library file. The
-/// version is at the start of it, but often without a separator behind it.
+/// The libraries and versions in the source paths of a library file. Other text often follows
+/// the version without a separator, so digits of it can end up in the version.
 fn source_paths(rlib: &[u8]) -> Vec<(String, String)> {
     let path = regex::bytes::Regex::new(
-        r"(?-u)[/\\](?:registry[/\\](?:src[/\\])?[^/\\\x00]{1,64}|rust[/\\]deps)[/\\]([A-Za-z0-9_-]+?)-(\d+\.\d+\.\d+[A-Za-z0-9.+-]*)",
+        r"(?-u)[/\\](?:registry[/\\](?:src[/\\])?[^/\\\x00]{1,64}|rust[/\\]deps)[/\\]([A-Za-z0-9_-]+?)-(\d+\.\d+\.\d+)",
     )
     .expect("valid pattern");
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
@@ -69,29 +69,48 @@ fn source_paths(rlib: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The entries that belong to the version in `paths`, or all of them when no path is known.
+/// The entries for the versions in `paths`, or all of them when no path is known. The notices
+/// of some Rust releases lack the linked version. The text of another version stands in then.
 fn linked_versions(
     library: &str,
     entries: Vec<Entry>,
     paths: &BTreeSet<(String, String)>,
-) -> Result<Vec<Entry>, String> {
-    let mut versions = BTreeSet::new();
-    for (_, tail) in paths.iter().filter(|(name, _)| name == library) {
-        // The longest match, so that 1.0.1 does not match 1.0.10.
-        let version = entries
-            .iter()
-            .map(|entry| entry.version.as_str())
-            .filter(|version| tail.starts_with(version))
-            .max_by_key(|version| version.len())
-            .ok_or_else(|| {
-                format!("the standard library contains {library} {tail}, but the toolchain has no notice for it")
-            })?;
-        versions.insert(version.to_string());
+) -> Vec<Entry> {
+    let found: Vec<&str> = paths
+        .iter()
+        .filter(|(name, _)| name == library)
+        .map(|(_, version)| version.as_str())
+        .collect();
+    if found.is_empty() {
+        return entries;
     }
-    Ok(entries
-        .into_iter()
-        .filter(|entry| versions.is_empty() || versions.contains(&entry.version))
-        .collect())
+    let newest = entries.iter().max_by_key(|entry| {
+        entry
+            .version
+            .split(['.', '-', '+'])
+            .map(|part| part.parse().unwrap_or(0))
+            .collect::<Vec<u64>>()
+    });
+    found
+        .iter()
+        // 1.0.12 is 1.0.1 with a digit of the text behind it when both occur.
+        .filter(|version| {
+            !found
+                .iter()
+                .any(|other| other != *version && version.starts_with(other))
+        })
+        .filter_map(|version| {
+            if let Some(entry) = entries.iter().find(|entry| entry.version == *version) {
+                return Some(entry.clone());
+            }
+            let mut entry = newest?.clone();
+            for text in &mut entry.licenses {
+                text.source += &format!("; license text from {} {}", entry.name, entry.version);
+            }
+            entry.version = version.to_string();
+            Some(entry)
+        })
+        .collect()
 }
 
 /// The entries of all versions of `library` in one of the COPYRIGHT files of the toolchain.
@@ -199,7 +218,7 @@ pub fn entries(sysroot: &Path, target: &str, rust: &str, llvm: &str) -> Result<V
             continue;
         }
         // The notices of the library do not always have the version that is linked, those of
-        // the whole toolchain do.
+        // the whole toolchain have it more often.
         let mut found = dependency_entries(&library, &name, rust);
         if found.is_empty() || paths.iter().any(|(library, _)| *library == name) {
             for entry in dependency_entries(&toolchain, &name, rust) {
@@ -208,7 +227,7 @@ pub fn entries(sysroot: &Path, target: &str, rust: &str, llvm: &str) -> Result<V
                 }
             }
         }
-        let found = linked_versions(&name, found, &paths)?;
+        let found = linked_versions(&name, found, &paths);
         if found.is_empty() {
             return Err(format!(
                 "{name} is part of the standard library, but the toolchain has no notice for it"
@@ -290,22 +309,41 @@ mod tests {
 
     #[test]
     fn picks_the_linked_version_of_a_library() {
-        let rlib = b"\0/cargo/registry/25cdd57fae9f0462/object-0.39.1library/std\0C:\\cargo\\registry\\25cdd57fae9f0462\\cfg-if-1.0.4\\src";
+        let rlib = b"\0/cargo/registry/25cdd57fae9f0462/object-0.39.1library/std\0/cargo/registry/25cdd57fae9f0462/libc-0.2.191/src\0/cargo/registry/25cdd57fae9f0462/libc-0.2.19189a6src\0C:\\cargo\\registry\\25cdd57fae9f0462\\cfg-if-1.0.4\\src";
         let paths: BTreeSet<_> = source_paths(rlib).into_iter().collect();
         let picked = |library: &str, versions: &[&str]| {
             let entries = versions.iter().map(|version| Entry {
+                name: library.into(),
                 version: version.to_string(),
+                licenses: vec![Text {
+                    source: "LICENSE".into(),
+                    body: version.to_string(),
+                }],
                 ..Entry::default()
             });
             linked_versions(library, entries.collect(), &paths)
-                .map(|found| found.into_iter().map(|e| e.version).collect::<Vec<_>>())
+                .into_iter()
+                .map(|e| (e.version, e.licenses[0].source.clone()))
+                .collect::<Vec<_>>()
         };
+        let exact = |version: &str| vec![(version.to_string(), "LICENSE".to_string())];
         assert_eq!(
-            picked("object", &["0.40.0", "0.39.1", "0.39.10"]).unwrap(),
-            ["0.39.1"]
+            picked("object", &["0.40.0", "0.39.1", "0.39.10"]),
+            exact("0.39.1")
         );
-        assert_eq!(picked("cfg_if", &["1.0.4", "1.0.5"]).unwrap(), ["1.0.4"]);
-        assert_eq!(picked("adler2", &["2.0.1"]).unwrap(), ["2.0.1"]);
-        assert!(picked("object", &["0.40.0"]).is_err());
+        assert_eq!(picked("libc", &["0.2.19", "0.2.191"]), exact("0.2.191"));
+        assert_eq!(picked("cfg_if", &["1.0.4", "1.0.5"]), exact("1.0.4"));
+        assert_eq!(picked("adler2", &["2.0.1"]), exact("2.0.1"));
+
+        // Only other versions have a notice.
+        assert_eq!(
+            picked("object", &["0.9.0", "0.40.0"]),
+            [(
+                "0.39.1".to_string(),
+                "LICENSE; license text from object 0.40.0".to_string()
+            )]
+        );
+        // No version has one, which `entries` reports as an error.
+        assert!(picked("object", &[]).is_empty());
     }
 }

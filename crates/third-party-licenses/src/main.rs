@@ -17,7 +17,7 @@ use texts::{Text, copyright_line};
 
 const PACKAGE: &str = "adc-cli";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Entry {
     name: String,
     version: String,
