@@ -167,13 +167,8 @@ pub fn differ_meta(resource_type: ResourceType) -> ResourceDifferMeta {
             fields: &[("tls", FieldMeta::Object { ignored_paths: TLS_IGNORED_PATHS })],
         },
 
-        // CONSUMER_GROUP is not yet reachable via InternalConfiguration (no
-        // top-level configField, and nothing currently declares it as a
-        // nested field); kept here so the metadata table stays complete over
-        // all ResourceType variants, ready for whenever a nested field
-        // declares one.
         ResourceType::ConsumerGroup => ResourceDifferMeta {
-            config_field: None,
+            config_field: Some("consumer_groups"),
             collection_kind: CollectionKind::Array,
             get_name: |r| str_field(r, "name").to_string(),
             generate_id: |r, _parent| {
@@ -184,10 +179,7 @@ pub fn differ_meta(resource_type: ResourceType) -> ResourceDifferMeta {
             },
             propagates_parent_name: false,
             resolve_default_type: None,
-            fields: &[
-                ("plugins", FieldMeta::ObjectMap),
-                ("consumers", FieldMeta::Map { list_map_key: "username", nested: true, config_key: None }),
-            ],
+            fields: &[("plugins", FieldMeta::ObjectMap)],
         },
 
         ResourceType::InternalStreamService => unreachable!("internal use only, never diffed directly"),

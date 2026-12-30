@@ -62,8 +62,8 @@ fn fixture_config(upstream_port: u16) -> Configuration {
     Configuration {
         services: Some(vec![service]),
         consumers: Some(vec![
-            adc::Consumer { username: "jack".to_string(), description: None, labels: None, plugins: Some(adc::Plugins::new()), credentials: None },
-            adc::Consumer { username: "jane".to_string(), description: None, labels: None, plugins: Some(adc::Plugins::new()), credentials: None },
+            adc::Consumer { username: "jack".to_string(), description: None, labels: None, group_id: None, plugins: Some(adc::Plugins::new()), credentials: None },
+            adc::Consumer { username: "jane".to_string(), description: None, labels: None, group_id: None, plugins: Some(adc::Plugins::new()), credentials: None },
         ]),
         ..empty_configuration()
     }

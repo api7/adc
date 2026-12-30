@@ -312,6 +312,7 @@ pub fn to_adc(input: &typing::ApisixStandalone) -> adc::Configuration {
                 username: consumer.username.clone(),
                 description: consumer.desc.clone(),
                 labels: to_adc_labels(consumer.labels.clone()),
+                group_id: None,
                 plugins: consumer.plugins.clone(),
                 credentials: Some(owned),
             }
@@ -919,6 +920,7 @@ mod tests {
                         username: format!("consumer{i}"),
                         description: None,
                         labels: None,
+                        group_id: None,
                         plugins: None,
                         credentials: Some(
                             (0..credential_count)

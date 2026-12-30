@@ -80,6 +80,8 @@ pub struct FlatConfiguration {
     pub ssls: Option<Vec<SSL>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consumers: Option<Vec<Consumer>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consumer_groups: Option<Vec<ConsumerGroup>>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub global_rules: Option<GlobalRule>,
@@ -100,16 +102,14 @@ pub struct FlatConfiguration {
 /// `FlatConfiguration` also has at the root (nothing to flatten there — a
 /// `Configuration` never has its own top-level `routes`/`upstreams`/
 /// `stream_routes`/`consumer_credentials`; those only appear once the differ
-/// recurses into a service's nested collections). `consumer_groups` has no
-/// counterpart on `FlatConfiguration` and is dropped: it isn't wired into
-/// `adc-differ`'s resource-type table yet, so it's never read from either
-/// shape today.
+/// recurses into a service's nested collections).
 impl From<Configuration> for FlatConfiguration {
     fn from(config: Configuration) -> Self {
         FlatConfiguration {
             services: config.services,
             ssls: config.ssls,
             consumers: config.consumers,
+            consumer_groups: config.consumer_groups,
             global_rules: config.global_rules,
             plugin_metadata: config.plugin_metadata,
             routes: None,
@@ -134,7 +134,7 @@ impl From<FlatConfiguration> for Configuration {
             services: flat.services,
             ssls: flat.ssls,
             consumers: flat.consumers,
-            consumer_groups: None,
+            consumer_groups: flat.consumer_groups,
             global_rules: flat.global_rules,
             plugin_metadata: flat.plugin_metadata,
         }

@@ -187,6 +187,10 @@ impl Fetcher {
         .await
     }
 
+    pub async fn list_consumer_groups(&self) -> Result<Vec<typing::ConsumerGroup>, BackendError> {
+        self.list(ResourceType::ConsumerGroup).await
+    }
+
     async fn with_credentials(
         &self,
         consumer: typing::Consumer,
@@ -227,6 +231,7 @@ impl Fetcher {
             upstreams,
             ssls,
             consumers,
+            consumer_groups,
             plugin_configs,
             global_rules,
             plugin_metadata,
@@ -237,6 +242,7 @@ impl Fetcher {
             in_fetch("Fetch upstreams", self.list_upstreams()),
             in_fetch("Fetch ssls", self.list_ssls()),
             in_fetch("Fetch consumers", self.list_consumers()),
+            in_fetch("Fetch consumer_groups", self.list_consumer_groups()),
             in_fetch("Fetch plugin_configs", self.list_plugin_configs()),
             in_fetch("Fetch global_rules", self.list_global_rules()),
             in_fetch("Fetch plugin_metadata", self.list_plugin_metadata()),
@@ -332,7 +338,8 @@ impl Fetcher {
                     .map_err(BackendError::Serialization)?,
                 consumers: (!consumers.is_empty())
                     .then(|| consumers.into_iter().map(Into::into).collect()),
-                consumer_groups: None, // apisix's fetcher doesn't fetch consumer groups at all — see `crate::transformer`'s doc comment.
+                consumer_groups: (!consumer_groups.is_empty())
+                    .then(|| consumer_groups.into_iter().map(Into::into).collect()),
                 global_rules: (!global_rules.is_empty()).then_some(global_rules),
                 plugin_metadata: (!plugin_metadata.is_empty()).then_some(plugin_metadata),
             };
@@ -451,6 +458,7 @@ mod tests {
             ResourceType::PluginMetadata,
             ResourceType::StreamRoute,
             ResourceType::Consumer,
+            ResourceType::ConsumerGroup,
         ]);
         let filter = ResourceFilter {
             include: HashSet::new(),
@@ -514,7 +522,17 @@ mod tests {
     #[tokio::test]
     async fn dump_opens_one_fetch_group_per_resource_type_and_one_for_assembly() {
         use tracing_subscriber::layer::SubscriberExt;
-        let exclude = HashSet::from([ResourceType::Service, ResourceType::Route, ResourceType::Upstream, ResourceType::Ssl, ResourceType::GlobalRule, ResourceType::PluginMetadata, ResourceType::StreamRoute, ResourceType::Consumer]);
+        let exclude = HashSet::from([
+            ResourceType::Service,
+            ResourceType::Route,
+            ResourceType::Upstream,
+            ResourceType::Ssl,
+            ResourceType::GlobalRule,
+            ResourceType::PluginMetadata,
+            ResourceType::StreamRoute,
+            ResourceType::Consumer,
+            ResourceType::ConsumerGroup,
+        ]);
         let filter = ResourceFilter { include: HashSet::new(), exclude, label_selector: HashMap::new() };
         let fetcher = Fetcher::new(unreachable_client(), Version::new(999, 999, 999), filter, 10);
         ensure_global_default();
@@ -526,6 +544,7 @@ mod tests {
         let mut titles = titles.0.lock().unwrap().clone();
         titles.sort();
         assert_eq!(titles, [
+            "Fetch consumer_groups",
             "Fetch consumers",
             "Fetch global_rules",
             "Fetch plugin_configs",

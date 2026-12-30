@@ -1225,7 +1225,7 @@
       ]
     },
     "Consumer": {
-      "description": "A consumer, identified by `username` rather than `name`.",
+      "description": "A consumer, identified by `username` rather than `name`.\n\nMembership in a consumer group is flat: set `group_id` to the target\ngroup's id (or the id derived from its name when the group omits `id`).\nNested consumers under `consumer_groups` are not part of the model.",
       "type": "object",
       "properties": {
         "username": {
@@ -1248,6 +1248,16 @@
           "additionalProperties": {
             "$ref": "#/$defs/LabelValue"
           }
+        },
+        "group_id": {
+          "description": "Id of the consumer group this consumer belongs to. Must match a\ntop-level `consumer_groups` entry's explicit `id`, or — when that\nentry has no `id` — `generate_id(name)`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[a-zA-Z0-9-_.]+$"
         },
         "plugins": {
           "type": [
@@ -1321,7 +1331,7 @@
       ]
     },
     "ConsumerGroup": {
-      "description": "A named group of consumers sharing plugin configuration.",
+      "description": "A named group of consumers sharing plugin configuration.\n\nMembership is expressed on each top-level [`Consumer`] via `group_id`,\nnot by nesting consumers here.",
       "type": "object",
       "properties": {
         "id": {
@@ -1334,9 +1344,10 @@
           "pattern": "^[a-zA-Z0-9-_.]+$"
         },
         "name": {
+          "description": "APISIX stores this on the consumer group's native `name` field\n(max 256); keep the ADC schema aligned so dump/sync roundtrips.",
           "type": "string",
           "minLength": 1,
-          "maxLength": 65536
+          "maxLength": 256
         },
         "description": {
           "type": [
@@ -1360,15 +1371,6 @@
             "null"
           ],
           "additionalProperties": true
-        },
-        "consumers": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/Consumer"
-          }
         }
       },
       "additionalProperties": false,

@@ -110,6 +110,7 @@ fn full_configuration() -> Configuration {
         username: "alice".to_string(),
         description: None,
         labels: None,
+        group_id: None,
         plugins: Some(adc::Plugins::new()),
         credentials: Some(vec![adc::ConsumerCredential {
             id: None,
